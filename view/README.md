@@ -36,7 +36,9 @@
 
 ## 格式和隐私
 
-- 设置里的“格式关联”列出本机插件声明的读取和导出格式。Windows 的 HEIF 和相机 RAW 支持取决于本机 WIC 解码器。AVIF 可使用构建时集成的 libavif 或系统解码器。Debian 包使用 Qt 图像插件和 KImageFormats。画面采用 SDR 输出。HDR 窗口用于查看显示器与图片信息。
+- 设置里的“格式关联”列出本机插件声明的读取和导出格式。Windows 的 HEIF 和相机 RAW 支持取决于本机 WIC 解码器。AVIF 可使用构建时集成的 libavif 或系统解码器。Debian 包使用 Qt 图像插件和 KImageFormats。
+- Windows 版使用 Qt 6.8 以上版本并集成 libavif 时，带 PQ 或 HLG 标记的 AVIF 会自动映射为 SDR。按 Alt+H 可预览原图，调节曝光与 SDR 参考白。点“应用到当前图片”后，主窗口与另存为将采用当前设置。切换图片时设置重置。批量转换使用默认设置。
+- 如果当前屏幕已开启 Windows HDR，Alt+H 窗口还提供 scRGB 原生预览。主窗口仍为 SDR。程序不会更改系统显示设置。仅处理主图的 PQ 或 HLG 信号，不合成增益图。其他图片仍可用 Alt+H 查看显示器和图片信息。
 - PSD、PSB 读取文件中保留的合成图，支持常用 8 位和 16 位通道。CLIP 读取文件内嵌的画布预览。布局和效果以保存时写入的合成图或预览为准。程序不编辑图层。支持多页的 TIFF 可用底部页码滑块翻页。
 - 压缩包交给 7-Zip 只读处理。Windows 优先使用程序目录里的 7z.exe 和 7z.dll，Linux 使用 7zz 或 7z。可浏览 ZIP、7Z、RAR、TAR 和对应的 CBZ、CB7、CBR、CBT。单个包内图片上限为 192 MiB。直接浏览时，包内文件通过内存管道传输。
 - Debian 13 的 7zip 默认构建不含完整 RAR 解码支持。遇到压缩过的 RAR 或 CBR 时，可能需要系统另行提供 7zip-rar。

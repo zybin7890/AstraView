@@ -222,19 +222,23 @@ public:
         auto &s = *state;
         const QSize target = scaled.isValid() ? scaled : s.size;
         QImage out;
-        if (!validSize(target) || !allocateImage(target,QImage::Format_ARGB32,&out)) return false;
+        if (!validSize(target)) return false;
 #ifdef ASTRA_USE_AVIF
         if (s.native) {
+            if (!allocateImage(target,s.native->outputFormat(),&out)) return false;
             if (s.native->read(out)) {
                 *image = std::move(out);
                 return true;
             }
+            // An 8-bit WIC fallback cannot preserve a tagged PQ/HLG signal.
+            if (out.format()==QImage::Format_RGBA64) return false;
             s.native.reset();
             const auto original = s.size;
             s.openWic("avif");
             if (original != s.size) return false;
         }
 #endif
+        if (out.isNull() && !allocateImage(target,QImage::Format_ARGB32,&out)) return false;
         ComPtr<IWICFormatConverter> converter;
         if (FAILED(s.factory->CreateFormatConverter(&converter))
             || FAILED(converter->Initialize(s.frame.Get(),GUID_WICPixelFormat32bppBGRA,

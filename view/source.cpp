@@ -42,7 +42,11 @@ QString Entry::key() const {
         + QChar(0) + QString::number(page);
 }
 int Photo::cost() const {
-    return qMax(1, int((image.sizeInBytes() + compressed.size() + exif.size()) / 1024));
+    auto bytes=image.sizeInBytes()+compressed.size()+exif.size();
+#ifdef ASTRA_VIEW_HDR
+    bytes+=hdrSource.sizeInBytes();
+#endif
+    return qMax(1,int(bytes/1024));
 }
 int Collection::currentIndex() const {
     if (entries.isEmpty()) return -1;
@@ -386,6 +390,21 @@ Photo readPhoto(const Entry &entry, bool manageColor, int thumbSide, const Cance
     if (cancelled(cancel)) return {};
     out.image = reader.read();
     if (out.image.isNull()) { out.error = "图片损坏、内存不足或解码器无法处理此文件。"; return out; }
+#ifdef ASTRA_VIEW_HDR
+    if(out.format=="AVIF" && hdr::supported(out.image)) {
+        auto encoded=std::move(out.image);
+        encoded.setDevicePixelRatio(1.0);
+        out.image=hdr::convert(encoded,out.mapping,hdr::Output::Sdr,cancel.get());
+        if(out.image.isNull()) {out.error=cancelled(cancel)?"已取消":"无法为 HDR 图片分配显示内存。";return out;}
+        if(!thumbSide) {
+            out.profile=hdr::description(encoded);
+            out.meta.emplaceBack("HDR 输入",out.profile);
+            out.meta.emplaceBack("显示转换","SDR · sRGB");
+            out.hdrSource=std::move(encoded);
+        }
+        return out;
+    }
+#endif
     normalizeColor(out,manageColor);
     return out;
 }

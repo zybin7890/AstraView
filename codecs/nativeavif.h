@@ -36,20 +36,57 @@ public:
         return true;
     }
 
+    QImage::Format outputFormat() const
+    {
+#if QT_VERSION >= QT_VERSION_CHECK(6, 8, 0)
+        // Bit depth alone does not indicate HDR. Untagged 10/12-bit SDR stays on
+        // the same colour-managed path as any other standard-range image.
+        const auto transfer=decoder->image->transferCharacteristics;
+        if(transfer==AVIF_TRANSFER_CHARACTERISTICS_PQ || transfer==AVIF_TRANSFER_CHARACTERISTICS_HLG)
+            return QImage::Format_RGBA64;
+#endif
+        return QImage::Format_ARGB32;
+    }
+
     bool read(QImage &out)
     {
         if (avifDecoderNextImage(decoder.get()) != AVIF_RESULT_OK) return false;
         const auto &src = *decoder->image;
+        if (out.format()!=outputFormat()) return false;
         std::unique_ptr<avifImage,decltype(&avifImageDestroy)> view{avifImageCreateEmpty(),avifImageDestroy};
         if (!view || avifImageSetViewRect(view.get(),&src,&crop) != AVIF_RESULT_OK) return false;
         if (avifImageScale(view.get(),out.width(),out.height(),&decoder->diag) != AVIF_RESULT_OK) return false;
         avifRGBImage rgb{};
         avifRGBImageSetDefaults(&rgb,view.get());
-        rgb.format = AVIF_RGB_FORMAT_BGRA;
-        rgb.depth = 8;
+        const bool wide=out.format()==QImage::Format_RGBA64;
+        rgb.format = wide ? AVIF_RGB_FORMAT_RGBA : AVIF_RGB_FORMAT_BGRA;
+        rgb.depth = wide ? 16 : 8;
         rgb.pixels = out.bits();
         rgb.rowBytes = uint32_t(out.bytesPerLine());
         if (avifImageYUVToRGB(view.get(),&rgb) != AVIF_RESULT_OK) return false;
+#if QT_VERSION >= QT_VERSION_CHECK(6, 8, 0)
+        if (wide) {
+            using P=QColorSpace::Primaries;
+            using T=QColorSpace::TransferFunction;
+            P primaries=P::SRgb;
+            switch(src.colorPrimaries) {
+            case AVIF_COLOR_PRIMARIES_BT709: break;
+            case AVIF_COLOR_PRIMARIES_SMPTE432: primaries=P::DciP3D65;break;
+            case AVIF_COLOR_PRIMARIES_BT2020: primaries=P::Bt2020;break;
+            default:
+                if(src.matrixCoefficients==AVIF_MATRIX_COEFFICIENTS_BT2020_NCL ||
+                   src.matrixCoefficients==AVIF_MATRIX_COEFFICIENTS_BT2020_CL)
+                    primaries=P::Bt2020;
+                out.setText("AvifAssumedPrimaries","1");
+            }
+            const auto transfer=src.transferCharacteristics==AVIF_TRANSFER_CHARACTERISTICS_PQ?T::St2084:T::Hlg;
+            out.setColorSpace(QColorSpace(primaries,transfer));
+            out.setText("AvifSourceDepth",QString::number(src.depth));
+            if(src.clli.maxCLL)out.setText("AvifMaxCLL",QString::number(src.clli.maxCLL));
+            if(src.clli.maxPALL)out.setText("AvifMaxFALL",QString::number(src.clli.maxPALL));
+            return true;
+        }
+#endif
         QColorSpace color;
         if (src.icc.size && src.icc.size <= (4u << 20))
             color = QColorSpace::fromIccProfile(QByteArray(reinterpret_cast<const char *>(src.icc.data),src.icc.size));

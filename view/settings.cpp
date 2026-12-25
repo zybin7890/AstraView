@@ -2,6 +2,10 @@
 #include "design.h"
 #include "filmstrip.h"
 #include "panels.h"
+#ifdef ASTRA_VIEW_HDR
+#include "hdrdialog.h"
+#include "hdrdisplay.h"
+#endif
 #ifdef ASTRA_HAS_SHELL
 #include "astra_shell.h"
 #endif
@@ -495,12 +499,38 @@ void Window::showBookmarks() {
     settings.setValue("bookmarks",favorites);
 }
 void Window::hdrInfo() {
+#ifdef ASTRA_VIEW_HDR
+    if(loaded() && !photo.hdrSource.isNull() && !originals.isEmpty()) {
+        const auto key=photo.hdrSource.cacheKey();
+        const bool resume=slideTimer.isActive();
+        slideTimer.stop();
+        auto settings=photo.mapping;
+        auto mapped=hdr::edit(this,photo.hdrSource,photo.image,settings);
+        if(loaded() && photo.hdrSource.cacheKey()==key && !originals.isEmpty()) {
+            if(!mapped.isNull() && mapped.cacheKey()!=photo.image.cacheKey()) {
+                photo.mapping=settings;
+                originals[0]=photo.image=std::move(mapped);
+                changeEffects(effects);
+            }
+            if(resume)slideTimer.start();
+        }
+        return;
+    }
+#endif
     QDialog dialog(this);darkTitleBar(&dialog);dialog.setWindowTitle("HDR 设置");
     auto l=new QVBoxLayout(&dialog);l->setContentsMargins(18,18,18,18);l->setSpacing(12);
     auto heading=[&](QString text){l->addWidget(label(text,"font-weight:600; font-size:16px;"));};
     heading("显示信息");
     l->addWidget(label(QString("%1    %2 × %3").arg(screen()->name()).arg(qRound(screen()->size().width()*screen()->devicePixelRatio())).arg(qRound(screen()->size().height()*screen()->devicePixelRatio()))));
-#ifdef Q_OS_WIN
+#ifdef ASTRA_VIEW_HDR
+    auto info=hdr::displayFor(winId());
+    if(info.known) {
+        l->addWidget(label(QString("Windows HDR    %1    %2 位 / 通道")
+                            .arg(info.active?"开启":"关闭").arg(info.bits)));
+        if(info.peak>0)l->addWidget(label(QString("最大亮度    %1 nits").arg(info.peak,0,'f',0)));
+        if(info.fullFrame>0)l->addWidget(label(QString("全屏最大亮度    %1 nits").arg(info.fullFrame,0,'f',0)));
+    }
+#elif defined(Q_OS_WIN)
     auto monitor=MonitorFromWindow(reinterpret_cast<HWND>(winId()),MONITOR_DEFAULTTONEAREST);
     IDXGIFactory1 *factory=nullptr;
     if(SUCCEEDED(CreateDXGIFactory1(IID_PPV_ARGS(&factory)))) {
@@ -529,7 +559,12 @@ void Window::hdrInfo() {
     heading("图像信息");
     l->addWidget(label(loaded()?photo.format+"  ·  "+(photo.profile.isEmpty()?"未标记色彩空间":photo.profile):QString("无信息")));
     heading("HDR 输出");
+#ifdef ASTRA_VIEW_HDR
+    auto hint=label("打开标有 PQ 或 HLG 的 AVIF 图片，可调节 SDR 预览。\n开启 Windows HDR 后，也可在这里查看原生 HDR。","color:#b9c6d2;");
+    hint->setWordWrap(true);hint->setMinimumWidth(350);l->addWidget(hint);
+#else
     l->addWidget(label("当前绘图后端以 SDR 显示，暂不支持原生 HDR 输出。","color:#edc68c;"));
+#endif
 #ifdef Q_OS_WIN
     auto display=compactButton("打开 Windows 显示设置");
     connect(display,&QPushButton::clicked,&dialog,[]{QDesktopServices::openUrl(QUrl("ms-settings:display"));});

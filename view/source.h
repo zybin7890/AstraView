@@ -7,6 +7,9 @@
 #include <QStringList>
 #include <atomic>
 #include <memory>
+#ifdef ASTRA_VIEW_HDR
+#include "hdr.h"
+#endif
 
 namespace view {
 
@@ -52,6 +55,10 @@ struct Collection {
 using Details = QList<QPair<QString, QString>>;
 struct Photo {
     QImage image;
+#ifdef ASTRA_VIEW_HDR
+    QImage hdrSource;
+    hdr::Mapping mapping;
+#endif
     QString format, profile, error;
     Details meta;
     QByteArray compressed, exif;
