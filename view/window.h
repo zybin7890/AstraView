@@ -145,6 +145,7 @@ private:
     void selectPage();
     void copyImage();
     void copyInfo();
+    void showPrompts();
     void sendTo(int index,bool move);
     void chooseLibrary(int);
     void saveAs();

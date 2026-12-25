@@ -42,7 +42,7 @@ QString Entry::key() const {
         + QChar(0) + QString::number(page);
 }
 int Photo::cost() const {
-    auto bytes=image.sizeInBytes()+compressed.size()+exif.size();
+    auto bytes=image.sizeInBytes()+compressed.size()+exif.size()+prompts.bytes();
 #ifdef ASTRA_VIEW_HDR
     bytes+=hdrSource.sizeInBytes();
 #endif
@@ -382,10 +382,12 @@ Photo readPhoto(const Entry &entry, bool manageColor, int thumbSide, const Cance
         reader.setScaledSize(target);
     }
     out.format = QString::fromLatin1(reader.format()).toUpper();
+    if(out.format=="AVIFS")out.format="AVIF"; // Qt echoes the file extension hint.
     if (!thumbSide) {
         if (out.animated && entry.inArchive()) out.compressed = stream.data();
         out.meta = readExif(header);
         out.exif = exifPayload(header);
+        out.prompts = readPrompts(*device,header);
     }
     if (cancelled(cancel)) return {};
     out.image = reader.read();

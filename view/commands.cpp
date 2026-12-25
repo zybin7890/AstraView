@@ -86,6 +86,7 @@ void Window::prepareActions() {
     act("convert","转换图片…",{"Ctrl+T"},[this]{batch();});
     act("crop","框选并另存…",{"C"},[this]{startCrop();});
     act("exif","EXIF 信息",{"Tab"},[this]{toggleInfo();})->setCheckable(true);
+    act("prompts","查看生成提示词…",{"Alt+P"},[this]{showPrompts();});
     act("strip","缩略图栏",{"T"},[this]{toggleStrip();})->setCheckable(true);
     act("alwaysTop","始终位于顶部",{"Ctrl+A"},[this]{setPinned(!windowFlags().testFlag(Qt::WindowStaysOnTopHint));})->setCheckable(true);
     act("hdr","HDR",{"Alt+H"},[this]{hdrInfo();});
@@ -213,7 +214,7 @@ void Window::prepareActions() {
         prefs.canvas.alpha=Alpha((int(prefs.canvas.alpha)+1)%4);
         canvas->setPrefs(prefs.canvas);notice(QStringList{"网格背景","白色背景","黑色背景","使用背景颜色"}.at(int(prefs.canvas.alpha)));
     });
-    pictureMenu->addSeparator();add(pictureMenu,{"exif","strip","hdr"});
+    pictureMenu->addSeparator();add(pictureMenu,{"exif","prompts","strip","hdr"});
     action(slideMenu,"stop","停止放映",{"Ctrl+0"},[this]{slide(0);});
     slideMenu->addSeparator();
     for(int i=1;i<=9;++i) {
@@ -239,7 +240,7 @@ void Window::prepareActions() {
     contextMenu->addMenu(pictureMenu);contextMenu->addMenu(zoomMenu);contextMenu->addMenu(slideMenu);
     contextMenu->addMenu(bookmarkMenu);contextMenu->addMenu(copyMenu);
     contextMenu->addMenu(groupMenu);contextMenu->addMenu(editMenu);
-    add(contextMenu,{"exif","window","alwaysTop","","copy","paste","convert","settings","closeFile","quit"});
+    add(contextMenu,{"exif","prompts","window","alwaysTop","","copy","paste","convert","settings","closeFile","quit"});
     for(auto m:{fileMenu,contextMenu,pictureMenu,slideMenu,effectsMenu,zoomMenu,editMenu})
         connect(m,&QMenu::aboutToShow,this,&Window::refreshActions);
 }
@@ -250,6 +251,7 @@ void Window::refreshActions() {
     bool regular=disk && !entries.at(current).inArchive();
     for(auto id:{"rename","delete","editor"})actions[id]->setEnabled(regular && !busy);
     actions["wallpaper"]->setEnabled(valid);
+    actions["prompts"]->setEnabled(valid);
     for(int i=0;i<3;++i) actions["filter"+QString::number(i)]->setChecked(prefs.canvas.filter==i);
     for(auto id:{"reveal","bookmark","bookmarkFolder","copyPath"})actions[id]->setEnabled(disk);
     for(auto id:{"print","saveAs","convert","copy","copyInfo","crop","adjust","exif","gray","sepia","negative","mirror","flip","rotateL","rotateR","rotateReset","rotate180"})

@@ -7,6 +7,7 @@ add_library(astra_view_engine STATIC
     pixels.c pixels.h
     source.cpp source.h
     exif.cpp
+    prompt.cpp prompt.h promptgraph.cpp
     artwork.h clip.cpp photoshop.cpp
     operations.cpp operations.h
 )
@@ -17,6 +18,7 @@ add_library(astra_view_ui STATIC
     canvas.cpp canvas.h
     filmstrip.cpp filmstrip.h
     panels.cpp panels.h
+    promptdialog.cpp
     converter.cpp converter.h
     window.cpp window.h
     commands.cpp chrome.cpp settings.cpp popups.cpp
@@ -39,7 +41,12 @@ if(BUILD_TESTING)
     target_link_libraries(astra_view_test PRIVATE astra_view_ui Qt6::Test)
     add_test(NAME view_workflows COMMAND astra_view_test)
     set_tests_properties(view_workflows PROPERTIES TIMEOUT 120)
+    add_executable(astra_view_prompt_test tests/test_prompts.cpp)
+    target_link_libraries(astra_view_prompt_test PRIVATE astra_view_ui Qt6::Test ZLIB::ZLIB)
+    add_test(NAME view_prompts COMMAND astra_view_prompt_test)
+    set_tests_properties(view_prompts PROPERTIES TIMEOUT 90 ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
     if(WIN32 AND ASTRA_AVIF_PREFIX AND Qt6_VERSION VERSION_GREATER_EQUAL 6.8)
+        add_dependencies(astra_view_test AstraImageFormats)
         add_executable(astra_view_hdr_test tests/test_hdr.cpp tests/hdrfixtures.h)
         target_link_libraries(astra_view_hdr_test PRIVATE astra_view_ui Qt6::Test)
         add_dependencies(astra_view_hdr_test AstraImageFormats)

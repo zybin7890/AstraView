@@ -1,5 +1,6 @@
 #include "source.h"
 #include <QByteArrayView>
+#include <QStringConverter>
 #include <QtEndian>
 #include <cmath>
 #include <optional>
@@ -63,7 +64,7 @@ class Tiff {
         if (count < 1 || count > 256 || p < 0 || count > bytes.size()-p) return {};
         return QString::fromUtf8(bytes.data()+p, count).section(QChar(0), 0, 0).simplified();
     }
-    Offset directory(Offset base, Details &out) const {
+    Offset directory(Offset base, Details &out,QString *comment=nullptr) const {
         if (base < 8 || base > bytes.size()-2) return 0;
         const int count = at<quint16>(base);
         if (count > 1024 || base+2+12*count > bytes.size()) return 0;
@@ -76,6 +77,21 @@ class Tiff {
             const Offset pos = at<quint32>(p+8);
             const int value = type == 3 ? at<quint16>(p+8) : int(pos);
             if (tag == 0x8769 && type == 4) { sub = pos; continue; }
+            if(comment && pos<=bytes.size() && length<=bytes.size()-pos && length<=1024*1024) {
+                const auto field=bytes.sliced(pos,length);
+                if(tag==0x9286 && type==7 && length>8) {
+                    // Exif UserComment. Piexif writes UTF-16 big-endian without a BOM.
+                    auto data=field.sliced(8);
+                    if(field.startsWith(Bytes("UNICODE\0",8)) && data.size()%2==0) {
+                        auto encoding=data.startsWith("\xff\xfe")?QStringConverter::Utf16LE:QStringConverter::Utf16BE;
+                        QStringDecoder decode(encoding);
+                        QString decoded=decode(data);
+                        if(!decode.hasError())*comment=decoded.section(QChar(0),0,0);
+                    } else if(field.startsWith(Bytes("ASCII\0\0\0",8)))
+                        *comment=QString::fromLatin1(data).section(QChar(0),0,0);
+                } else if(tag==0x0110 && type==2 && field.startsWith("prompt:"))
+                    *comment=QString::fromUtf8(field).section(QChar(0),0,0);
+            }
             if (type == 2) {
                 auto str = text(length <= 4 ? p+8 : pos, length);
                 if (str.isEmpty()) continue;
@@ -104,17 +120,22 @@ class Tiff {
     }
 public:
     explicit Tiff(Bytes data) : bytes(data), le(data.startsWith("II")) {}
-    Details details() const {
+    Details details(QString *comment=nullptr) const {
         if (bytes.size() < 8 || (!le && !bytes.startsWith("MM")) || at<quint16>(2) != 42) return {};
         Details result;
-        auto sub = directory(at<quint32>(4), result);
-        if (sub) directory(sub, result);
+        auto sub = directory(at<quint32>(4), result,comment);
+        if (sub) directory(sub, result,comment);
         return result;
     }
 };
 } // namespace
 Details readExif(const QByteArray &header) {
     return Tiff(tiffHeader(header)).details();
+}
+QString promptComment(QByteArrayView tiff) {
+    QString value;
+    Tiff(tiffHeader(tiff)).details(&value);
+    return value;
 }
 QByteArray exifPayload(const QByteArray &header) {
     // Keep bounded metadata blocks only, never a TIFF image or an embedded raster.

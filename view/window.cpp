@@ -7,9 +7,11 @@
 #include <QApplication>
 #include <QBuffer>
 #include <QClipboard>
+#include <QColorSpace>
 #include <QDialog>
 #include <QDir>
 #include <QDropEvent>
+#include <QFile>
 #include <QFileDialog>
 #include <QFutureWatcher>
 #include <QImageReader>
@@ -79,6 +81,8 @@ Window::Window(const QString &config,QWidget *parent)
     connect(exif,&InfoOverlay::dismiss,this,&Window::toggleInfo);
     connect(exif,&InfoOverlay::copy,this,&Window::copyInfo);
     connect(exif,&InfoOverlay::details,this,[this]{togglePanel(0);});
+    connect(exif,&InfoOverlay::prompts,this,&Window::showPrompts);
+    connect(panel,&Panel::prompts,this,&Window::showPrompts);
     strip=new Filmstrip(thumbs,sheet);strip->hide();
     prepareActions();
     loadShortcuts();
@@ -418,7 +422,7 @@ void Window::changeEffects(const Effects &value,bool debounce) {
     if(movie && movie->state()==QMovie::Running) {
         movie->setPaused(true);
         pausedForEditing=true;
-        originals[0]=movie->currentImage();
+        if(photo.format!="AVIF")originals[0]=movie->currentImage();
         updateMovieState();
     }
     stop(effectToken);
@@ -565,10 +569,35 @@ void Window::startMovie() {
         movieBuffer->setData(photo.compressed); movieBuffer->open(QIODevice::ReadOnly);
         movie=new QMovie(movieBuffer,QByteArray{},this);
     }
+#ifdef ASTRA_VIEW_HDR
+    if(!photo.hdrSource.isNull()) {
+        // Keep the same device across loops. CacheNone ensures every seek refreshes
+        // the shared 16-bit frame, even on platforms with 8-bit QPixmap storage.
+        if(!movieBuffer) {
+            auto file=new QFile(entries[current].path,movie);
+            if(!file->open(QIODevice::ReadOnly)) {stopMovie();return;}
+            movie->setDevice(file);
+        }
+        movie->device()->setProperty("astraHdrFrame",QImage{});
+    } else
+#endif
     if(qint64(photo.frames)*photo.image.sizeInBytes()<48*1024*1024) movie->setCacheMode(QMovie::CacheAll);
     connect(movie,&QMovie::frameChanged,this,[this](int frame){
         if(!movie || frame<0 || effects.active())return;
-        canvas->setAnimationFrame(movie->currentImage());
+        auto image=movie->currentImage();
+        if(photo.format=="AVIF") {
+#ifdef ASTRA_VIEW_HDR
+            if(!photo.hdrSource.isNull()) {
+                auto raw=movie->device()->property("astraHdrFrame").value<QImage>();
+                image=hdr::convert(raw,photo.mapping);
+            } else
+#endif
+            if(prefs.color && image.colorSpace().isValid() && image.colorSpace()!=QColorSpace::SRgb)
+                image.convertToColorSpace(QColorSpace::SRgb);
+            if(image.isNull())return;
+            originals[0]=image;
+        }
+        canvas->setAnimationFrame(image);
         QSignalBlocker guard(frameSlider);
         frameSlider->setValue(frame);
         frameText->setText(QString("%1 / %2").arg(frame+1).arg(photo.frames));

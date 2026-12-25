@@ -28,6 +28,16 @@ InfoOverlay::InfoOverlay(QWidget *parent) : QWidget(parent) {
     connect(add(Glyph::Close,"exifClose","关闭 (Tab)",0),&QToolButton::clicked,this,&InfoOverlay::dismiss);
     connect(add(Glyph::Copy,"exifCopy","复制图片 / EXIF 信息 (Ctrl+Shift+C)",43),&QToolButton::clicked,this,&InfoOverlay::copy);
     connect(add(Glyph::Text,"exifDetails","显示元数据",84),&QToolButton::clicked,this,&InfoOverlay::details);
+    promptButton=new QPushButton("生成提示词",this);
+    promptButton->setObjectName("exifPrompts");
+    promptButton->setToolTip("查看生成提示词 (Alt+P)");
+    promptButton->setGeometry(126,0,101,30);
+    promptButton->setCursor(Qt::PointingHandCursor);
+    promptButton->setStyleSheet("QPushButton{font-size:13px;background:rgba(27,51,71,225);"
+        "color:#e9f6ff;border:1px solid #6294ba;border-radius:15px;padding:0 8px;}"
+        "QPushButton:hover,QPushButton:focus{background:#1565a1;border-color:#abdaff;}");
+    connect(promptButton,&QPushButton::clicked,this,&InfoOverlay::prompts);
+    promptButton->hide();
 }
 void InfoOverlay::updateData(const Entry &entry,const Photo &photo,int index,int total) {
     auto size=photo.image.size();
@@ -40,7 +50,10 @@ void InfoOverlay::updateData(const Entry &entry,const Photo &photo,int index,int
            QString("修改日期: %1").arg(entry.modified.toString("yyyy/M/d HH:mm:ss")),
            QString("图片信息: %1x%2 (%3, %4(%5bit))").arg(size.width()).arg(size.height()).arg(photo.format,space).arg(bits)};
     for(const auto &item:photo.meta)lines.append(item.first+": "+item.second);
-    int width=130;
+    const bool generated=!photo.prompts.empty();
+    promptButton->setVisible(generated);
+    if(generated)lines.append("生成信息: "+photo.prompts.source);
+    int width=generated?235:130;
     for(const auto &line:std::as_const(lines))width=qMax(width,fontMetrics().horizontalAdvance(line)+18);
     resize(qMin(width,parentWidget()->width()-24),40+24*int(lines.size()));
     setAccessibleName(lines.join("\n"));update();
@@ -245,6 +258,15 @@ void Panel::setInfo(const Entry &entry,const Photo &photo,const QImage &image) {
     if(photo.frames>1) row(photo.animated?"动画":"页数",QString::number(photo.frames)+(photo.animated?" 帧":" 页"));
     if(entry.inArchive()) row("压缩包",QFileInfo(entry.path).fileName());
     row("位置",entry.location());
+    if(!photo.prompts.empty()) {
+        rows->addWidget(section("生成信息"));
+        row("来源",photo.prompts.source);
+        auto prompts=new QPushButton(icon(Glyph::Text),"查看生成提示词");
+        prompts->setObjectName("viewPrompts");
+        prompts->setCursor(Qt::PointingHandCursor);
+        connect(prompts,&QPushButton::clicked,this,&Panel::prompts);
+        rows->addWidget(prompts);
+    }
     if(!photo.meta.isEmpty()) {
         rows->addWidget(section("拍摄信息"));
         for(const auto &field:photo.meta) row(field.first,field.second);

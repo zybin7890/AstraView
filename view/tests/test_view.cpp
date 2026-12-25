@@ -6,6 +6,7 @@
 #include <QApplication>
 #include <QBuffer>
 #include <QComboBox>
+#include <QColorSpace>
 #include <QDataStream>
 #include <QDialog>
 #include <QFile>
@@ -80,6 +81,9 @@ private slots:
     void initTestCase() {
         QVERIFY(dir.isValid());
         qApp->setApplicationDisplayName("AstraView");
+#ifdef ASTRA_VIEW_HDR
+        qApp->addLibraryPath(QCoreApplication::applicationDirPath()+"/..");
+#endif
         styleApp();
         QImageReader::setAllocationLimit(512);
         auto logo=qEnvironmentVariable("ASTRA_VIEW_ICON");
@@ -430,6 +434,132 @@ private slots:
         QCOMPARE(w.surface()->displayed().pixelColor(0,0).red(),201);
         w.close();
     }
+#ifdef ASTRA_VIEW_HDR
+    void avifFrames() {
+        const auto path=QFINDTESTDATA("avif/motion.avif");
+        QVERIFY(!path.isEmpty());
+        QVERIFY(imageExtensions().contains("avifs"));
+        QVERIFY(QMovie::supportedFormats().contains("avif"));
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        QByteArray bytes=file.readAll();
+        QBuffer stream(&bytes);QVERIFY(stream.open(QIODevice::ReadOnly));
+        QImageReader r(&stream);
+        QVERIFY(r.canRead());QVERIFY(r.supportsAnimation());
+        QCOMPARE(r.imageCount(),3);QCOMPARE(r.size(),QSize(96,64));
+        QCOMPARE(r.loopCount(),-1);
+        QCOMPARE(r.currentImageNumber(),-1);
+        constexpr int delays[]={180,320,240};
+        for(int i=0;i<3;++i) {
+            QVERIFY(r.canRead());
+            const auto image=r.read();
+            QCOMPARE(image.size(),QSize(96,64));
+            const auto color=image.pixelColor(48,32);
+            const int rgb[]={color.red(),color.green(),color.blue()};
+            QVERIFY(rgb[i]>220);QCOMPARE(color.alpha(),64*(i+1));
+            QCOMPARE(r.currentImageNumber(),i);
+            QCOMPARE(r.nextImageDelay(),delays[i]);
+        }
+        QVERIFY(!r.canRead());QVERIFY(r.read().isNull());
+        QVERIFY(!r.jumpToImage(-1));QVERIFY(!r.jumpToImage(3));
+        QVERIFY(r.jumpToImage(0));QVERIFY(r.read().pixelColor(48,32).red()>220);
+        QVERIFY(r.jumpToNextImage());QVERIFY(r.read().pixelColor(48,32).green()>220);
+        QVERIFY(r.jumpToImage(2));QVERIFY(r.read().pixelColor(48,32).blue()>220);
+        QVERIFY(!r.jumpToNextImage());
+        const auto thumb=readPhoto(fromPath(path),true,48);
+        QCOMPARE(thumb.image.size(),QSize(48,32));QVERIFY(!thumb.animated);
+        QVERIFY(thumb.image.pixelColor(24,16).red()>220);
+        QCOMPARE(thumb.image.pixelColor(24,16).alpha(),64);
+
+        const auto single=QFINDTESTDATA("avif/still.avif");
+        QImageReader still(single);
+        QVERIFY(still.canRead());QCOMPARE(still.imageCount(),1);
+        QVERIFY(!still.supportsAnimation());
+        QCOMPARE(still.read().pixelColor(48,32).alpha(),64);
+        QVERIFY(!still.canRead());QVERIFY(!readPhoto(fromPath(single)).animated);
+        // Same AV1 tracks with a still poster as primary brand and one playthrough.
+        auto once=bytes;
+        once.replace(8,4,"avif");
+        once.replace(QByteArray("elst\1\0\0\1",8),QByteArray("elst\1\0\0\0",8));
+        QBuffer limited(&once);QVERIFY(limited.open(QIODevice::ReadOnly));
+        QImageReader singlePass(&limited);
+        QCOMPARE(singlePass.imageCount(),3);QCOMPARE(singlePass.loopCount(),0);
+        QVERIFY(singlePass.jumpToImage(1));QVERIFY(singlePass.read().pixelColor(48,32).green()>220);
+
+        bytes.chop(32);
+        QBuffer truncated(&bytes);QVERIFY(truncated.open(QIODevice::ReadOnly));
+        QImageReader damaged(&truncated,"avif");
+        QVERIFY(!damaged.jumpToImage(2) || damaged.read().isNull());
+    }
+    void avifUncached() {
+        QFile f(QFINDTESTDATA("avif/motion.avif"));QVERIFY(f.open(QIODevice::ReadOnly));
+        QBuffer input;input.setData(f.readAll());QVERIFY(input.open(QIODevice::ReadOnly));
+        QMovie movie(&input);
+        movie.setCacheMode(QMovie::CacheNone);
+        movie.start();movie.setPaused(true);
+        QCOMPARE(movie.frameCount(),3);
+        QVERIFY(movie.jumpToFrame(2));QVERIFY(movie.currentImage().pixelColor(48,32).blue()>220);
+        QVERIFY(movie.jumpToFrame(1));QVERIFY(movie.currentImage().pixelColor(48,32).green()>220);
+        movie.setPaused(false);
+        QTRY_COMPARE(movie.currentFrameNumber(),0);
+        QVERIFY(movie.currentImage().pixelColor(48,32).red()>220);
+    }
+    void avifPlayback() {
+        const auto path=dir.filePath("animated.avifs");
+        QVERIFY(QFile::copy(QFINDTESTDATA("avif/motion.avif"),path));
+        auto data=readPhoto(fromPath(path));
+        QVERIFY(data.animated);QCOMPARE(data.frames,3);
+        Window w(dir.filePath("avif.ini"));
+        w.show();w.open({path});QTRY_VERIFY(w.loaded() && w.movie);
+        w.activateWindow();w.surface()->setFocus();QTRY_VERIFY(w.isActiveWindow());
+        QTRY_COMPARE(w.movie->currentFrameNumber(),1);
+        QTest::keyClick(w.surface(),Qt::Key_P);
+        QCOMPARE(w.movie->state(),QMovie::Paused);
+        QCOMPARE(w.frameSlider->value(),1);
+        QVERIFY(w.surface()->displayed().pixelColor(48,32).green()>220);
+        snapshot(&w,"avif-paused");
+        QTest::keyClick(w.surface(),Qt::Key_Comma);
+        QCOMPARE(w.movie->currentFrameNumber(),0);
+        QVERIFY(w.surface()->displayed().pixelColor(48,32).red()>220);
+        QTest::keyClick(w.surface(),Qt::Key_Comma);
+        QCOMPARE(w.movie->currentFrameNumber(),2);
+        QVERIFY(w.surface()->displayed().pixelColor(48,32).blue()>220);
+        QTest::keyClick(w.surface(),Qt::Key_Period);
+        QCOMPARE(w.movie->currentFrameNumber(),0);
+        w.frameSlider->setValue(2);QCOMPARE(w.movie->currentFrameNumber(),2);
+        QCOMPARE(w.movie->state(),QMovie::Paused);
+        QTest::keyClick(w.surface(),Qt::Key_P);
+        QCOMPARE(w.movie->state(),QMovie::Running);
+        QTRY_COMPARE(w.movie->currentFrameNumber(),0);
+        w.close();
+    }
+    void avifHdrFrames() {
+        const auto path=dir.filePath("animated-pq.avifs");
+        QVERIFY(QFile::copy(QFINDTESTDATA("avif/pq.avif"),path));
+        const auto photo=readPhoto(fromPath(path));
+        QCOMPARE(photo.format,QString("AVIF"));QVERIFY(hdr::supported(photo.hdrSource));
+        QImageReader reader(path);
+        QCOMPARE(reader.imageCount(),3);QVERIFY(reader.supportsAnimation());
+        QVERIFY(reader.jumpToImage(1));
+        const auto raw=reader.read();
+        QVERIFY(hdr::supported(raw));QCOMPARE(reader.nextImageDelay(),200);
+        const auto expected=hdr::convert(raw);
+        Window w(dir.filePath("avif-hdr.ini"));
+        w.show();w.open({path});QTRY_VERIFY(w.loaded() && w.movie);
+        w.seekFrame(1);
+        QCOMPARE(w.movie->currentFrameNumber(),1);
+        const auto actual=w.surface()->displayed();
+        QCOMPARE(actual.colorSpace(),QColorSpace(QColorSpace::SRgb));
+        QCOMPARE(actual,expected);
+        w.seekFrame(2);w.seekFrame(0);
+        QCOMPARE(w.surface()->displayed(),w.photo.image);
+        w.toggleMovie();
+        QTRY_COMPARE(w.movie->currentFrameNumber(),2);
+        QTRY_COMPARE(w.movie->currentFrameNumber(),0);
+        QCOMPARE(w.surface()->displayed(),w.photo.image);
+        w.close();
+    }
+#endif
     void animation() {
         auto path=dir.filePath("two-frames.gif");
         QFile f(path);QVERIFY(f.open(QIODevice::WriteOnly));f.write(gifData());f.close();

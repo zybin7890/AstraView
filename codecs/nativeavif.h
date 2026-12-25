@@ -16,11 +16,18 @@ public:
         decoder->maxThreads = 2;
         decoder->imageSizeLimit = 128u << 20;
         decoder->imageDimensionLimit = 65535;
+        decoder->imageCountLimit = 1000000;
         decoder->ignoreXMP = decoder->ignoreExif = AVIF_TRUE;
         if (avifDecoderSetIOMemory(decoder.get(),reinterpret_cast<const uint8_t *>(bytes.constData()),
                                    bytes.size()) != AVIF_RESULT_OK
             || avifDecoderParse(decoder.get()) != AVIF_RESULT_OK) return false;
 
+        // Some encoders put avif first and advertise the sequence as compatible avis.
+        // AUTO then selects only the poster, even when a sequence track was parsed.
+        if (decoder->imageSequenceTrackPresent && decoder->imageCount == 1
+            && bytes.mid(8,4) == "avif"
+            && avifDecoderSetSource(decoder.get(),AVIF_DECODER_SOURCE_TRACKS) != AVIF_RESULT_OK)
+            return false;
         const auto &im = *decoder->image;
         crop = {0,0,im.width,im.height};
         if ((im.transformFlags & AVIF_TRANSFORM_CLAP)
@@ -48,9 +55,26 @@ public:
         return QImage::Format_ARGB32;
     }
 
-    bool read(QImage &out)
+    int count() const { return decoder->imageCount; }
+    int repeats() const
     {
-        if (avifDecoderNextImage(decoder.get()) != AVIF_RESULT_OK) return false;
+        // Both APIs count repeats after the first pass. Unspecified AVIF loops by default.
+        return count() > 1 ? qMax(-1,decoder->repetitionCount) : 0;
+    }
+    int delay() const
+    {
+        if (count() <= 1 || decoder->imageIndex < 0) return 0;
+        const auto &time = decoder->imageTiming;
+        if (!time.timescale || !time.durationInTimescales) return 100;
+        // QMovie scales milliseconds by 100 before applying the playback speed.
+        const double ms = 1000.0 * time.durationInTimescales / time.timescale;
+        return qRound(qBound(1.0,ms,double(INT_MAX / 100)));
+    }
+
+    bool read(QImage &out, int index)
+    {
+        // libavif advances incrementally or seeks back to the nearest AV1 keyframe.
+        if (avifDecoderNthImage(decoder.get(),uint32_t(index)) != AVIF_RESULT_OK) return false;
         const auto &src = *decoder->image;
         if (out.format()!=outputFormat()) return false;
         std::unique_ptr<avifImage,decltype(&avifImageDestroy)> view{avifImageCreateEmpty(),avifImageDestroy};

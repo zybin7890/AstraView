@@ -194,8 +194,11 @@ struct Decode {
 class Handler final : public QImageIOHandler {
     mutable std::unique_ptr<Decode> state;
     QSize scaled;
-public:
-    bool canRead() const override
+    int current = -1;
+    int next = 0;
+
+    // Metadata and seeking must remain available after the last successful read.
+    bool parsed() const
     {
         if (!state) {
             const auto key = identify(device(),format());
@@ -205,13 +208,45 @@ public:
         }
         return state->size.isValid();
     }
+public:
+    bool canRead() const override { return next < imageCount(); }
+    int imageCount() const override
+    {
+        if (!parsed()) return 0;
+#ifdef ASTRA_USE_AVIF
+        if (state->native) return state->native->count();
+#endif
+        return 1;
+    }
+    int currentImageNumber() const override { return current; }
+    bool jumpToImage(int index) override
+    {
+        if (index < 0 || index >= imageCount()) return false;
+        next = index;
+        return true;
+    }
+    bool jumpToNextImage() override { return jumpToImage(current + 1); }
+#ifdef ASTRA_USE_AVIF
+    int loopCount() const override
+    { return parsed() && state->native ? state->native->repeats() : 0; }
+    int nextImageDelay() const override
+    { return parsed() && state->native ? state->native->delay() : 0; }
+#endif
     bool supportsOption(ImageOption option) const override
-    { return option==Size || option==ScaledSize || option==ImageTransformation; }
+    {
+#ifdef ASTRA_USE_AVIF
+        // Qt probes supported movie formats with an empty device.
+        if (option==Animation)
+            return device() && device()->size() ? imageCount()>1 : format()=="avif" || format()=="avifs";
+#endif
+        return option==Size || option==ScaledSize || option==ImageTransformation;
+    }
     QVariant option(ImageOption option) const override
     {
         if (option==ScaledSize) return scaled;
-        if (option==Size && canRead()) return state->size;
-        if (option==ImageTransformation && canRead()) return state->orientation;
+        if (option==Animation) return supportsOption(Animation);
+        if (option==Size && parsed()) return state->size;
+        if (option==ImageTransformation && parsed()) return state->orientation;
         return {};
     }
     void setOption(ImageOption option,const QVariant &value) override
@@ -226,12 +261,20 @@ public:
 #ifdef ASTRA_USE_AVIF
         if (s.native) {
             if (!allocateImage(target,s.native->outputFormat(),&out)) return false;
-            if (s.native->read(out)) {
+            if (s.native->read(out,next)) {
+                // QMovie stores a QPixmap and can quantize HDR to 8 bits. When the
+                // viewer opts in, share just this unmodified frame via its device.
+                if (out.format()==QImage::Format_RGBA64 && device()->property("astraHdrFrame").isValid())
+                    device()->setProperty("astraHdrFrame",out);
+                current = next++;
                 *image = std::move(out);
                 return true;
             }
-            // An 8-bit WIC fallback cannot preserve a tagged PQ/HLG signal.
-            if (out.format()==QImage::Format_RGBA64) return false;
+            // WIC provides only the poster, never substitute it for a damaged frame.
+            if (s.native->count()>1 || out.format()==QImage::Format_RGBA64) {
+                next = s.native->count();
+                return false;
+            }
             s.native.reset();
             const auto original = s.size;
             s.openWic("avif");
@@ -253,6 +296,7 @@ public:
         }
         if (FAILED(source->CopyPixels(nullptr,UINT(out.bytesPerLine()),UINT(out.sizeInBytes()),out.bits()))) return false;
         out.setColorSpace(colorSpace(s.factory.Get(),s.frame.Get()));
+        current = next++;
         *image = std::move(out);
         return true;
     }
@@ -265,8 +309,8 @@ class AstraImageFormats final : public QImageIOPlugin {
 public:
     Capabilities capabilities(QIODevice *device,const QByteArray &format) const override
     {
-        if (!device) {
-            static const auto keys = QByteArray("heif heic hif avif cr2 cr3 nef nrw arw sr2 srf dng orf raf rw2 pef srw raw rwl 3fr erf kdc dcr mos mrw crw").split(' ');
+        if (!device || device->size()==0) {
+            static const auto keys = QByteArray("heif heic hif avif avifs cr2 cr3 nef nrw arw sr2 srf dng orf raf rw2 pef srw raw rwl 3fr erf kdc dcr mos mrw crw").split(' ');
             return keys.contains(format.toLower()) ? CanRead : Capabilities{};
         }
         return identify(device,format).isEmpty() ? Capabilities{} : CanRead;

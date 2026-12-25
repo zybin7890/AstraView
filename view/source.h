@@ -7,6 +7,7 @@
 #include <QStringList>
 #include <atomic>
 #include <memory>
+#include "prompt.h"
 #ifdef ASTRA_VIEW_HDR
 #include "hdr.h"
 #endif
@@ -61,6 +62,7 @@ struct Photo {
 #endif
     QString format, profile, error;
     Details meta;
+    PromptData prompts;
     QByteArray compressed, exif;
     int frames = 1, page = 0;
     bool animated = false;

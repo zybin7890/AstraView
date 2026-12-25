@@ -7,6 +7,7 @@ class QCheckBox;
 class QComboBox;
 class QLabel;
 class QSlider;
+class QPushButton;
 class QVBoxLayout;
 class QStackedWidget;
 namespace view {
@@ -20,10 +21,12 @@ signals:
     void dismiss();
     void copy();
     void details();
+    void prompts();
 protected:
     void paintEvent(QPaintEvent *) override;
 private:
     QStringList lines;
+    QPushButton *promptButton;
 };
 
 class Panel final : public QWidget {
@@ -40,6 +43,7 @@ signals:
     void modify(view::Effects);
     void copy();
     void save();
+    void prompts();
     void crop();
     void reset();
 private:
