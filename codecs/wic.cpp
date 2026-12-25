@@ -1,0 +1,280 @@
+// SPDX-License-Identifier: LicenseRef-MIT-NC-No-Rust
+#include <memory>
+#ifdef ASTRA_USE_AVIF
+#include "nativeavif.h"
+#endif
+#include <QColorSpace>
+#include <QFile>
+#include <QFileInfo>
+#include <QImageIOPlugin>
+#include <QtEndian>
+#include <windows.h>
+#include <wincodec.h>
+#include <wrl/client.h>
+
+namespace {
+using Microsoft::WRL::ComPtr;
+constexpr qint64 maxBytes = 256LL << 20;
+bool validSize(QSize size)
+{
+    return !size.isEmpty() && size.width() <= 65535 && size.height() <= 65535
+        && qint64(size.width()) * size.height() <= (128LL << 20);
+}
+
+QByteArray identify(QIODevice *dev, QByteArray hint = {})
+{
+    if (!dev || !dev->isReadable() || dev->isSequential()
+        || dev->size() - dev->pos() > maxBytes) return {};
+    const auto h = dev->peek(32);
+    if (h.size() < 12) return {};
+    if (h.mid(4,4) == "ftyp") {
+        const auto length = qFromBigEndian<quint32>(h.constData());
+        if (length < 16 || length > 4096 || length % 4) return {};
+        const auto box = dev->peek(length);
+        if (box.size() != length) return {};
+        QByteArray format;
+        for (int i = 8; i < box.size(); i += 4) {
+            if (i == 12) continue;
+            const auto brand = box.mid(i,4);
+            if (brand == "avif" || brand == "avis") return "avif";
+            if (brand == "crx ") return "cr3";
+            if (brand == "heic" || brand == "heix" || brand == "hevc" || brand == "hevx")
+                format = "heic";
+            if (format.isEmpty() && (brand == "mif1" || brand == "msf1")) format = "heif";
+        }
+        return format;
+    }
+    if (h.startsWith("FUJIFILMCCD-RAW ")) return "raf";
+    if (h.mid(6,8) == "HEAPCCDR" && h.startsWith("II")) return "crw";
+    if (h.startsWith(QByteArray("\0MRM",4))) return "mrw";
+    if (h.startsWith("IIRO") || h.startsWith("MMOR") || h.startsWith("IIRS")) return "orf";
+    if (h.startsWith(QByteArray("IIU\0",4))) return "rw2";
+    const bool le = h.startsWith(QByteArray("II*\0",4));
+    if (!le && !h.startsWith(QByteArray("MM\0*",4))) return {};
+    if (h.mid(8,4) == QByteArray("CR\2\0",4)) return "cr2";
+
+    // A TIFF signature alone also matches Qt's TIFF handler.
+    if (hint.isEmpty())
+        if (auto file = qobject_cast<QFile *>(dev))
+            hint = QFileInfo(file->fileName()).suffix().toLatin1().toLower();
+    const auto buf = dev->peek(65536);
+    auto u16 = [&](int p) { const auto b = buf.constData()+p;
+        return le ? qFromLittleEndian<quint16>(b) : qFromBigEndian<quint16>(b); };
+    auto u32 = [&](int p) { const auto b = buf.constData()+p;
+        return le ? qFromLittleEndian<quint32>(b) : qFromBigEndian<quint32>(b); };
+    const auto off = u32(4);
+    if (off < 8 || off + 2LL > buf.size()) return {};
+    const int count = u16(off);
+    bool raw = false;
+    quint32 sub = 0;
+    QByteArray maker;
+    for (int i = 0, p = off+2; i < count && p+12 <= buf.size(); ++i, p+=12) {
+        const auto tag = u16(p);
+        if (tag == 50706 && u16(p+2)==1 && u32(p+4)==4) return "dng";
+        if (tag == 330 && (u16(p+2)==4 || u16(p+2)==13)) {
+            const auto n = u32(p+4);
+            const auto ptr = u32(p+8);
+            if (n == 1) sub = ptr;
+            else if (n > 1 && ptr+4LL <= buf.size()) sub = u32(ptr);
+        }
+        if (tag == 33422 || (tag == 262 && u16(p+8) == 32803)) raw = true;
+        if (tag == 271 && u16(p+2)==2 && u32(p+4)>4 && u32(p+8)<buf.size())
+            maker = buf.mid(u32(p+8),qMin(u32(p+4),64u)).toUpper();
+    }
+    if (!raw && sub >= 8 && sub+2LL <= buf.size()) {
+        const int entries = u16(sub);
+        for (int i=0, p=sub+2; i<entries && p+12<=buf.size(); ++i,p+=12)
+            if (u16(p)==33422 || (u16(p)==262 && u16(p+8)==32803)) raw = true;
+    }
+    if (!raw) return {};
+    if (maker.contains("NIKON")) return hint=="nrw" ? "nrw" : "nef";
+    if (maker.contains("SONY")) return hint=="sr2" || hint=="srf" ? hint : QByteArray("arw");
+    if (maker.contains("PENTAX")) return "pef";
+    if (maker.contains("SAMSUNG")) return "srw";
+    if (maker.contains("HASSELBLAD")) return "3fr";
+    if (maker.contains("PANASONIC")) return "raw";
+    if (maker.contains("EPSON")) return "erf";
+    if (maker.contains("KODAK")) return hint=="dcr" ? "dcr" : "kdc";
+    if (maker.contains("LEICA")) return "rwl";
+    if (maker.contains("LEAF")) return "mos";
+    return "raw";
+}
+
+int transform(IWICBitmapFrameDecode *frame)
+{
+    ComPtr<IWICMetadataQueryReader> reader;
+    if (FAILED(frame->GetMetadataQueryReader(&reader))) return 0;
+    for (auto path : {L"/ifd/{ushort=274}",L"/app1/ifd/{ushort=274}",L"/exif/ifd/{ushort=274}"}) {
+        PROPVARIANT value{};
+        int n = 0;
+        if (SUCCEEDED(reader->GetMetadataByName(path,&value)) && value.vt == VT_UI2)
+            n = value.uiVal;
+        PropVariantClear(&value);
+        // EXIF 5 transposes, 7 reflects across the other diagonal.
+        constexpr int flags[] = {0,0,1,3,2,6,4,5,7};
+        if (n >= 1 && n <= 8) return flags[n];
+    }
+    return 0;
+}
+
+QColorSpace colorSpace(IWICImagingFactory *factory, IWICBitmapFrameDecode *frame)
+{
+    ComPtr<IWICColorContext> context;
+    UINT count = 0;
+    if (SUCCEEDED(factory->CreateColorContext(&context))
+        && SUCCEEDED(frame->GetColorContexts(1,context.GetAddressOf(),&count)) && count == 1) {
+        UINT size = 0;
+        if (SUCCEEDED(context->GetProfileBytes(0,nullptr,&size)) && size && size <= (4u << 20)) {
+            QByteArray bytes(size,Qt::Uninitialized);
+            if (SUCCEEDED(context->GetProfileBytes(size,reinterpret_cast<BYTE *>(bytes.data()),&size))) {
+                auto color = QColorSpace::fromIccProfile(bytes);
+                if (color.isValid() && color.colorModel()==QColorSpace::ColorModel::Rgb) return color;
+            }
+        }
+    }
+    return QColorSpace::SRgb;
+}
+
+// All COM objects, including the backing buffer, live on the reader's thread.
+struct Apartment {
+    HRESULT hr = CoInitializeEx(nullptr,COINIT_MULTITHREADED);
+    ~Apartment() { if (SUCCEEDED(hr)) CoUninitialize(); }
+};
+struct Decode {
+    Apartment com;
+    QByteArray data;
+#ifdef ASTRA_USE_AVIF
+    std::unique_ptr<NativeAvif> native;
+#endif
+    ComPtr<IWICImagingFactory> factory;
+    ComPtr<IWICStream> stream;
+    ComPtr<IWICBitmapDecoder> decoder;
+    ComPtr<IWICBitmapFrameDecode> frame;
+    QSize size;
+    int orientation = 0;
+
+    void open(QIODevice *dev, const QByteArray &key)
+    {
+        if (key.isEmpty()) return;
+        auto length = dev->size()-dev->pos();
+        if (length <= 0 || length > maxBytes) return;
+        const auto start = dev->pos();
+        data = dev->read(length);
+        if (!dev->seek(start) || data.size()!=length) return;
+#ifdef ASTRA_USE_AVIF
+        if (key=="avif") {
+            native = std::make_unique<NativeAvif>();
+            if (native->parse(data,size,orientation)) return;
+            native.reset();
+        }
+#endif
+        openWic(key);
+    }
+
+    void openWic(const QByteArray &key)
+    {
+        if (FAILED(com.hr) && com.hr != RPC_E_CHANGED_MODE) return;
+        size = {};
+        const auto length = data.size();
+        const bool heif = key=="heic" || key=="heif" || key=="avif";
+        UINT w=0,h=0;
+        if (FAILED(CoCreateInstance(CLSID_WICImagingFactory,nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(&factory)))
+            || FAILED(factory->CreateStream(&stream))
+            || FAILED(stream->InitializeFromMemory(reinterpret_cast<BYTE *>(data.data()),UINT(length)))
+            || FAILED(CoCreateInstance(heif ? CLSID_WICHeifDecoder : CLSID_WICRAWDecoder,
+                                       nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(&decoder)))
+            || FAILED(decoder->Initialize(stream.Get(),WICDecodeMetadataCacheOnDemand))
+            || FAILED(decoder->GetFrame(0,&frame)) || FAILED(frame->GetSize(&w,&h))
+            || w>65535 || h>65535 || !validSize(QSize(w,h))) return;
+        size = QSize(w,h);
+        orientation = transform(frame.Get());
+    }
+};
+
+class Handler final : public QImageIOHandler {
+    mutable std::unique_ptr<Decode> state;
+    QSize scaled;
+public:
+    bool canRead() const override
+    {
+        if (!state) {
+            const auto key = identify(device(),format());
+            state = std::make_unique<Decode>();
+            state->open(device(),key);
+            if (state->size.isValid()) setFormat(key);
+        }
+        return state->size.isValid();
+    }
+    bool supportsOption(ImageOption option) const override
+    { return option==Size || option==ScaledSize || option==ImageTransformation; }
+    QVariant option(ImageOption option) const override
+    {
+        if (option==ScaledSize) return scaled;
+        if (option==Size && canRead()) return state->size;
+        if (option==ImageTransformation && canRead()) return state->orientation;
+        return {};
+    }
+    void setOption(ImageOption option,const QVariant &value) override
+    { if (option==ScaledSize) scaled = value.toSize(); }
+    bool read(QImage *image) override
+    {
+        if (!image || !canRead()) return false;
+        auto &s = *state;
+        const QSize target = scaled.isValid() ? scaled : s.size;
+        QImage out;
+        if (!validSize(target) || !allocateImage(target,QImage::Format_ARGB32,&out)) return false;
+#ifdef ASTRA_USE_AVIF
+        if (s.native) {
+            if (s.native->read(out)) {
+                *image = std::move(out);
+                return true;
+            }
+            s.native.reset();
+            const auto original = s.size;
+            s.openWic("avif");
+            if (original != s.size) return false;
+        }
+#endif
+        ComPtr<IWICFormatConverter> converter;
+        if (FAILED(s.factory->CreateFormatConverter(&converter))
+            || FAILED(converter->Initialize(s.frame.Get(),GUID_WICPixelFormat32bppBGRA,
+                WICBitmapDitherTypeNone,nullptr,0,WICBitmapPaletteTypeCustom))) return false;
+        IWICBitmapSource *source = converter.Get();
+        ComPtr<IWICBitmapScaler> scaler;
+        if (target!=s.size) {
+            if (FAILED(s.factory->CreateBitmapScaler(&scaler))
+                || FAILED(scaler->Initialize(source,target.width(),target.height(),WICBitmapInterpolationModeFant)))
+                return false;
+            source = scaler.Get();
+        }
+        if (FAILED(source->CopyPixels(nullptr,UINT(out.bytesPerLine()),UINT(out.sizeInBytes()),out.bits()))) return false;
+        out.setColorSpace(colorSpace(s.factory.Get(),s.frame.Get()));
+        *image = std::move(out);
+        return true;
+    }
+};
+}
+
+class AstraImageFormats final : public QImageIOPlugin {
+    Q_OBJECT
+    Q_PLUGIN_METADATA(IID QImageIOHandlerFactoryInterface_iid FILE "formats.json")
+public:
+    Capabilities capabilities(QIODevice *device,const QByteArray &format) const override
+    {
+        if (!device) {
+            static const auto keys = QByteArray("heif heic hif avif cr2 cr3 nef nrw arw sr2 srf dng orf raf rw2 pef srw raw rwl 3fr erf kdc dcr mos mrw crw").split(' ');
+            return keys.contains(format.toLower()) ? CanRead : Capabilities{};
+        }
+        return identify(device,format).isEmpty() ? Capabilities{} : CanRead;
+    }
+    QImageIOHandler *create(QIODevice *device,const QByteArray &format) const override
+    {
+        auto handler = new Handler;
+        handler->setDevice(device);
+        handler->setFormat(format);
+        return handler;
+    }
+};
+#include "wic.moc"
+
+

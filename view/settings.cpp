@@ -1,0 +1,543 @@
+#include "window.h"
+#include "design.h"
+#include "filmstrip.h"
+#include "panels.h"
+#ifdef ASTRA_HAS_SHELL
+#include "astra_shell.h"
+#endif
+#include <QAction>
+#include <QApplication>
+#include <QButtonGroup>
+#include <QCheckBox>
+#include <QComboBox>
+#include <QDesktopServices>
+#include <QDialog>
+#include <QDir>
+#include <QFileDialog>
+#include <QFrame>
+#include <QHeaderView>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QKeySequenceEdit>
+#include <QLabel>
+#include <QLineEdit>
+#include <QListWidget>
+#include <QMenu>
+#include <QMessageBox>
+#include <QMouseEvent>
+#include <QPainter>
+#include <QPushButton>
+#include <QScreen>
+#include <QScrollArea>
+#include <QSpinBox>
+#include <QStackedWidget>
+#include <QTableWidget>
+#include <QVBoxLayout>
+#include <QWindow>
+#ifdef Q_OS_WIN
+#include <windows.h>
+#include <dxgi1_6.h>
+#endif
+
+namespace view {
+namespace {
+template <typename F>
+void booleanPreferences(Preferences &p,F field) {
+    field("remember",p.remember); field("archivePosition",p.archivePosition);field("keepAdjustments",p.keepAdjustments);
+    field("preload",p.preload);field("recurse",p.recurse);field("color",p.color);
+    field("autoRotate",p.autoRotate);field("rememberWindow",p.rememberWindow);
+    field("cover",p.cover);field("escapeQuit",p.escapeQuit);field("descending",p.descending);
+    field("lockTop",p.lockTop);field("lockBottom",p.lockBottom);field("filmstrip",p.strip);
+    field("animationInfo",p.animationInfo);field("hints",p.hints);field("miniTitle",p.miniTitle);
+    field("slideRandom",p.slideRandom);field("loopSlide",p.loopSlide);
+    field("stretch",p.canvas.stretch);field("wheelTurn",p.canvas.wheelTurn);field("map",p.canvas.map);
+    field("arrows",p.canvas.arrows);field("smoothZoom",p.canvas.animation);field("lockZoom",p.canvas.lockZoom);
+    field("confirmDelete",p.confirmDelete);field("snap",p.snap);field("singleInstance",p.singleInstance);field("topMost",p.pinned);
+    field("menuEdit",p.menuEdit);field("menuBookmark",p.menuBookmark);field("menuNav",p.menuNav);
+    field("menuGroup",p.menuGroup);field("menuSlide",p.menuSlideshow);
+}
+template <typename F>
+void integerPreferences(Preferences &p,F field) {
+    field("mode",p.mode,0,6);field("sort",p.sort,0,4);field("group",p.group,0,2);field("artGroup",p.artGroup,0,2);
+    field("background",p.canvas.background,0,3);field("transparency",p.canvas.alpha,0,3);
+    field("sampling",p.canvas.sampling,0,3);field("filter",p.canvas.filter,0,2);field("comicWidth",p.canvas.comicWidth,0,16384);
+    field("sharpness",p.canvas.sharpness,0,100);
+    field("comicGap",p.canvas.comicGap,0,256);field("slideSeconds",p.slideSeconds,1,3600);
+    field("lastAction",p.lastAction,0,3);field("lastArchive",p.lastArchive,0,3);field("fontSize",p.uiFont,12,19);
+}
+class DragTitle final : public QWidget {
+public:
+    explicit DragTitle(const QString &text,QDialog *dialog) : QWidget(dialog) {
+        setFixedHeight(34);
+        auto row=new QHBoxLayout(this);row->setContentsMargins(15,0,4,0);row->setSpacing(7);
+        auto mark=label("");mark->setPixmap(qApp->windowIcon().pixmap(QSize(20,20),devicePixelRatioF()));
+        row->addWidget(mark);row->addWidget(label(text,"font-size:12px;color:#fff;"));row->addStretch();
+        auto close=tool(Glyph::Close,"dialogClose","关闭",30);close->setIconSize(QSize(16,16));
+        close->setStyleSheet("QToolButton{background:transparent;border:none;}QToolButton:hover{background:#c42b1c;}");
+        connect(close,&QToolButton::clicked,dialog,&QDialog::reject);
+        row->addWidget(close);
+    }
+    void mousePressEvent(QMouseEvent *e) override {if(e->button()==Qt::LeftButton && window()->windowHandle())window()->windowHandle()->startSystemMove();}
+};
+QPushButton *compactButton(const QString &text) {
+    auto b=new QPushButton(text);b->setCursor(Qt::PointingHandCursor);b->setAutoDefault(false);return b;
+}
+struct OptionPage {
+    QWidget *content=new QWidget;
+    QVBoxLayout *body=new QVBoxLayout(content);
+    QVBoxLayout *rows=nullptr;
+    OptionPage(QStackedWidget *stack) {
+        body->setContentsMargins(22,24,25,20);body->setSpacing(8);body->setAlignment(Qt::AlignTop);
+        content->setStyleSheet("QWidget#page{background:#212121;}");content->setObjectName("page");
+        auto area=new QScrollArea;area->setWidgetResizable(true);area->setWidget(content);
+        area->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+        stack->addWidget(area);
+    }
+    void group(const QString &name) {
+        if(rows)body->addSpacing(20);
+        auto title=label(name,"font-weight:600;font-size:16px;padding-left:5px;color:white;");
+        title->setFixedHeight(24);body->addWidget(title);
+        auto box=new QFrame;box->setObjectName("groupBox");
+        box->setStyleSheet("#groupBox{background:#262626;border-radius:8px;}");
+        rows=new QVBoxLayout(box);rows->setContentsMargins(0,0,0,0);rows->setSpacing(0);
+        body->addWidget(box);
+    }
+    void row(const QString &name,QWidget *field) {
+        if(rows->count()) {
+            auto line=new QWidget;line->setStyleSheet("background:#323232;");line->setFixedHeight(1);rows->addWidget(line);
+        }
+        auto w=new QWidget;auto l=new QHBoxLayout(w);l->setContentsMargins(12,2,8,2);l->setSpacing(10);
+        w->setMinimumHeight(36);
+        auto text=label(name,"font-size:13px;color:#f6f6f6;");text->setWordWrap(true);
+        text->setBuddy(field);l->addWidget(text,1);l->addWidget(field);
+        if(field->accessibleName().isEmpty())field->setAccessibleName(name);
+        rows->addWidget(w);
+    }
+    Switch *toggle(const QString &name,bool &value) {
+        auto sw=new Switch(value);
+        QObject::connect(sw,&QCheckBox::toggled,sw,[&value](bool checked){value=checked;});
+        row(name,sw);return sw;
+    }
+    template<typename T>
+    void choice(const QString &name,T &value,const QStringList &names) {
+        auto box=new Combo;box->addItems(names);box->setCurrentIndex(int(value));
+        box->setMaximumWidth(255);box->setCursor(Qt::PointingHandCursor);
+        QObject::connect(box,&QComboBox::currentIndexChanged,box,[&value](int n){value=T(n);});
+        row(name,box);
+    }
+    void number(const QString &name,int &value,int min,int max,QString units) {
+        auto n=new Stepper;n->setRange(min,max);n->setValue(value);n->setSuffix(units);
+        QObject::connect(n,&QSpinBox::valueChanged,n,[&value](int v){value=v;});
+        row(name,n);
+    }
+    void paragraph(const QString &text) {
+        auto l=label(text,"font-size:13px; color:#c6c6c6; padding:10px 12px;");
+        l->setWordWrap(true);l->setTextInteractionFlags(Qt::TextSelectableByMouse);rows->addWidget(l);
+    }
+};
+void setupTable(QTableWidget *table,QStringList headings) {
+    table->setColumnCount(int(headings.size()));table->setHorizontalHeaderLabels(headings);
+    table->horizontalHeader()->setSectionResizeMode(0,QHeaderView::Stretch);table->horizontalHeader()->setStretchLastSection(false);
+    if(headings.size()>1)table->setColumnWidth(1,190);
+    table->verticalHeader()->hide();table->verticalHeader()->setDefaultSectionSize(28);
+    table->setEditTriggers(QAbstractItemView::NoEditTriggers);table->setSelectionBehavior(QAbstractItemView::SelectRows);
+    table->setSelectionMode(QAbstractItemView::SingleSelection);table->setShowGrid(false);
+    table->setStyleSheet("QTableWidget{background:#252525;border:0;selection-background-color:#165992;selection-color:white;}QHeaderView::section{background:#333;color:#eee;border:0;padding:5px;}");
+}
+QStringList formatsText() {
+    auto formats=imageExtensions();
+    for(auto &f:formats)f=f.toUpper();
+    return formats;
+}
+}
+void Window::loadSettings() {
+    booleanPreferences(prefs,[this](const char *key,bool &v){v=settings.value(key,v).toBool();});
+    integerPreferences(prefs,[this](const char *key,auto &v,int lo,int hi) {
+        using T=std::remove_reference_t<decltype(v)>;
+        v=T(qBound(lo,settings.value(key,int(v)).toInt(),hi));
+    });
+    if(prefs.remember) {
+        recent=settings.value("recent").toStringList();
+        browseDir=settings.value("lastDir").toString();
+    }
+    if(prefs.archivePosition)archiveKeys=settings.value("archivePages").toStringList();
+    favorites=settings.value("bookmarks").toStringList();
+    prefs.photoFolders=settings.value("photoFolders").toStringList().mid(0,20);
+    if(prefs.uiFont!=qApp->font().pixelSize()){auto font=qApp->font();font.setPixelSize(prefs.uiFont);qApp->setFont(font);}
+}
+void Window::saveSettings() {
+    booleanPreferences(prefs,[this](const char *key,bool &v){settings.setValue(key,v);});
+    integerPreferences(prefs,[this](const char *key,auto &v,int,int){settings.setValue(key,int(v));});
+    if(prefs.remember) {settings.setValue("recent",recent);settings.setValue("lastDir",browseDir);}
+    else {settings.remove("recent");settings.remove("lastDir");}
+    if(prefs.archivePosition)settings.setValue("archivePages",archiveKeys);else settings.remove("archivePages");
+    settings.setValue("bookmarks",favorites);settings.setValue("photoFolders",prefs.photoFolders);
+    if(!prefs.rememberWindow)settings.remove("geometry");
+    else if(!isFullScreen())settings.setValue("geometry",saveGeometry());
+    settings.sync();
+}
+void Window::loadShortcuts() {
+    for(auto it=actions.cbegin();it!=actions.cend();++it) {
+        auto a=it.value();
+        a->setProperty("initialKeys",QKeySequence::listToString(a->shortcuts(),QKeySequence::PortableText));
+        auto key="keys/"+it.key();
+        if(settings.contains(key))a->setShortcuts(QKeySequence::listFromString(settings.value(key).toString(),QKeySequence::PortableText));
+    }
+    navMenu->menuAction()->setVisible(prefs.menuNav);
+    editMenu->menuAction()->setVisible(prefs.menuEdit);
+}
+void Window::options() {
+    Preferences draft=prefs;
+    QDialog d(this,Qt::Dialog|Qt::FramelessWindowHint);
+    d.setObjectName("viewSettings");d.setWindowTitle("设置");
+    d.resize(QSize(900,650).boundedTo(screen()->availableGeometry().size()-QSize(20,20)));
+    d.setStyleSheet(R"(
+        #viewSettings { background:#212121; }
+        QScrollArea { background:#212121; }
+        QComboBox,QSpinBox {background:#303030;color:#fff;border:1px solid #383838;min-height:18px;padding:3px 7px;font-size:12px;}
+        QPushButton {background:#343434;border:0;min-height:18px;padding:5px 12px;font-size:12px;}
+        QPushButton:hover {background:#464646;}
+        QPushButton#settingsApply {background:#0077d4;border-radius:6px;color:#fff;font-weight:600;}
+        QPushButton#settingsApply:hover {background:#168bee;}
+        QPushButton#settingsReset {background:transparent;}
+        QToolButton[nav="true"] {color:#f6f6f6; background:transparent; border:0; border-radius:7px;padding-left:6px;text-align:left;font-size:12px;}
+        QToolButton[nav="true"]:hover {background:#292929;}
+        QToolButton[nav="true"]:checked {background:#303030;color:#fff;}
+        QToolButton[nav="true"]:focus,QPushButton:focus {border:1px solid #80b9e9;}
+    )");
+    auto main=new QVBoxLayout(&d);main->setContentsMargins(0,0,0,0);main->setSpacing(0);
+    main->addWidget(new DragTitle("设置",&d));
+    auto middle=new QHBoxLayout;middle->setContentsMargins(6,6,0,0);middle->setSpacing(4);
+    auto nav=new QVBoxLayout;nav->setSpacing(4);
+    auto pages=new QStackedWidget;pages->setObjectName("settingsPages");
+    auto buttons=new QButtonGroup(&d);buttons->setExclusive(true);
+    const QStringList tabs{"常规","浏览","图像处理","格式关联","键盘","鼠标","书签","快捷菜单","图片文件夹","杂项","语言"};
+    const QList<Glyph> glyphs{Glyph::Settings,Glyph::Palette,Glyph::View,Glyph::Text,Glyph::Keyboard,Glyph::Mouse,Glyph::Bookmark,Glyph::Copy,Glyph::Folder,Glyph::Sliders,Glyph::Globe};
+    for(int i=0;i<tabs.size();++i) {
+        auto b=new QToolButton;
+        b->setProperty("nav",true);b->setObjectName("settingsTab"+QString::number(i));
+        b->setText(" "+tabs[i]);b->setIcon(icon(glyphs[i],Qt::white));
+        b->setFixedSize(140,40);b->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+        b->setIconSize(QSize(20,20));b->setCheckable(true); b->setCursor(Qt::PointingHandCursor);
+        nav->addWidget(b);buttons->addButton(b,i);
+        if(i==0)b->setChecked(true);
+    }
+    nav->addStretch();
+    auto navPane=new QWidget;navPane->setLayout(nav);nav->setContentsMargins(0,1,0,0);
+    auto navArea=new QScrollArea;navArea->setFixedWidth(144);navArea->setWidgetResizable(true);
+    navArea->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);navArea->setWidget(navPane);
+    navPane->setAutoFillBackground(false);
+    middle->addWidget(navArea);middle->addWidget(pages,1);main->addLayout(middle,1);
+    connect(buttons,&QButtonGroup::idClicked,pages,&QStackedWidget::setCurrentIndex);
+
+    OptionPage general(pages);
+    general.group("常规设置");
+    general.toggle("按 ESC 退出",draft.escapeQuit);
+    general.toggle("不允许运行多个 AstraView 实例（重启后生效）",draft.singleInstance);
+    general.toggle("删除文件时确认",draft.confirmDelete);
+    general.toggle("始终位于顶部 (Ctrl+A)",draft.pinned);
+#ifdef Q_OS_WIN
+    general.toggle("吸附窗口",draft.snap);
+#endif
+    const QStringList ends{"无操作","询问","转到首个文件","转到下一个文件夹"};
+    general.choice("在最后 / 第一张图像上时的操作",draft.lastAction,ends);
+    general.choice("在压缩包中最后 / 第一张图像上时的操作",draft.lastArchive,ends);
+    general.group("窗口设置");
+    general.toggle("记住上次窗口大小和位置",draft.rememberWindow);
+    general.toggle("保存最近打开的文件和文件夹路径",draft.remember);
+
+    OptionPage appearance(pages);
+    appearance.group("浏览设置");
+    appearance.toggle("锁定顶部菜单栏",draft.lockTop);
+    appearance.toggle("锁定底部控制栏",draft.lockBottom);
+    appearance.toggle("隐藏顶部菜单时在图像上显示文件名 (Shift+Tab)",draft.miniTitle);
+    appearance.toggle("显示动画信息控制栏 (Alt+A)",draft.animationInfo);
+    appearance.toggle("显示缩略图栏 (T)",draft.strip);
+    appearance.toggle("显示左、右箭头",draft.canvas.arrows);
+    appearance.toggle("放大图片时在右下角显示导航图",draft.canvas.map);
+    appearance.toggle("显示鼠标悬浮工具提示",draft.hints);
+    appearance.choice("背景颜色",draft.canvas.background,{"深灰色","黑色","白色","模糊背景"});
+    appearance.group("漫画模式");
+    appearance.number("漫画宽度，0 表示适合窗口",draft.canvas.comicWidth,0,16384," px");
+    appearance.number("相邻图片的间距",draft.canvas.comicGap,0,256," px");
+    appearance.toggle("智能双页使用单独的封面 (Shift+S)",draft.cover);
+
+    OptionPage image(pages);
+    image.group("图像处理");
+    image.toggle("根据 EXIF 信息自动旋转图片",draft.autoRotate);
+    image.toggle("缓存下一张图片",draft.preload);
+    image.toggle("将带 ICC 配置文件的图像转换为 sRGB",draft.color);
+    image.toggle("切换图片时保留图像效果",draft.keepAdjustments);
+    image.toggle("拉伸小图 (Z)",draft.canvas.stretch);
+    image.toggle("固定缩放比例 (Ctrl+K)",draft.canvas.lockZoom);
+    image.choice("透明背景 (Alt+T)",draft.canvas.alpha,{"网格背景","白色背景","黑色背景","使用背景颜色"});
+    image.choice("插值算法",draft.canvas.sampling,{"双线性插值","双三次插值","Lanczos 插值","最近邻插值"});
+    image.choice("基础滤镜",draft.canvas.filter,{"不使用滤镜","减淡","减淡 + 锐化"});
+    image.number("锐化强度",draft.canvas.sharpness,0,100," %");
+    image.group("幻灯片放映");
+    image.number("图片停留时间",draft.slideSeconds,1,3600," 秒");
+    image.toggle("循环",draft.loopSlide);image.toggle("随机",draft.slideRandom);
+
+    OptionPage types(pages);
+#ifdef ASTRA_HAS_SHELL
+    const bool shellBefore=AstraShell::enabled();
+    bool shellAfter=shellBefore;
+    types.group("资源管理器");
+    auto shellSwitch=types.toggle("添加到资源管理器右键菜单和打开方式",shellAfter);
+    shellSwitch->setObjectName("explorerIntegration");
+#endif
+    types.group("可读取的图片格式");types.paragraph(formatsText().join("   "));
+    types.group("压缩包与漫画");
+    types.paragraph(codecPath().isEmpty()?"未找到 7-Zip。":archiveExtensions().join("   ").toUpper());
+    types.group("转换输出格式");types.paragraph(writeFormats().join("   ").toUpper());
+#ifdef Q_OS_WIN
+    auto defaults=compactButton("打开系统设置");
+    types.row("文件关联由 Windows 的默认应用管理。",defaults);
+    connect(defaults,&QPushButton::clicked,&d,[]{QDesktopServices::openUrl(QUrl("ms-settings:defaultapps"));});
+#endif
+
+    OptionPage keys(pages);keys.group("键盘快捷键");
+    QMap<QString,QString> shortcuts;
+    for(auto it=actions.cbegin();it!=actions.cend();++it)shortcuts.insert(it.key(),QKeySequence::listToString(it.value()->shortcuts(),QKeySequence::PortableText));
+    auto table=new QTableWidget;setupTable(table,{"操作","快捷键"});
+    table->setMinimumHeight(320);table->setRowCount(int(shortcuts.size()));
+    auto keyInput=new QKeySequenceEdit;keyInput->setMinimumWidth(175);
+    auto selectRow=[&](int n){
+        if(n<0 || n>=table->rowCount())return;
+        auto id=table->item(n,0)->data(Qt::UserRole).toString();
+        auto seq=QKeySequence::listFromString(shortcuts.value(id),QKeySequence::PortableText);
+        keyInput->setKeySequence(seq.value(0));
+    };
+    int n=0;
+    for(auto i=shortcuts.cbegin();i!=shortcuts.cend();++i,++n) {
+        auto name=new QTableWidgetItem(actions[i.key()]->text());
+        name->setData(Qt::UserRole,i.key());table->setItem(n,0,name);table->setItem(n,1,new QTableWidgetItem(i.value()));
+    }
+    table->sortItems(0);keys.rows->addWidget(table);
+    auto controls=new QHBoxLayout;
+    auto change=compactButton("修改");auto remove=compactButton("删除");auto restore=compactButton("还原默认");
+    controls->addWidget(keyInput);controls->addWidget(change);controls->addWidget(remove);controls->addWidget(restore);
+    keys.body->addLayout(controls);
+    connect(table,&QTableWidget::currentCellChanged,&d,[&](int row){selectRow(row);});
+    auto updateShortcut=[&](int method){
+        int row=table->currentRow();if(row<0)return;
+        auto id=table->item(row,0)->data(Qt::UserRole).toString();
+        auto value=method==0?keyInput->keySequence().toString(QKeySequence::PortableText):
+            method==1?QString():actions[id]->property("initialKeys").toString();
+        if(method==0 && value.isEmpty())return;
+        for(const auto &key:QKeySequence::listFromString(value,QKeySequence::PortableText)) {
+            if(key.isEmpty())continue;
+            for(auto it=shortcuts.cbegin();it!=shortcuts.cend();++it) {
+                if(it.key()==id)continue;
+                if(QKeySequence::listFromString(it.value(),QKeySequence::PortableText).contains(key)) {
+                    QMessageBox::information(&d,"快捷键冲突","快捷键已用于“"+actions[it.key()]->text()+"”。");return;
+                }
+            }
+        }
+        shortcuts[id]=value;
+        table->item(row,1)->setText(value);selectRow(row);
+    };
+    connect(change,&QPushButton::clicked,&d,[&]{updateShortcut(0);});
+    connect(remove,&QPushButton::clicked,&d,[&]{updateShortcut(1);});
+    connect(restore,&QPushButton::clicked,&d,[&]{updateShortcut(2);});
+
+    OptionPage mouse(pages);mouse.group("鼠标设置");
+    mouse.toggle("滚轮用于切换图片，Ctrl + 滚轮缩放",draft.canvas.wheelTurn);
+    mouse.toggle("平滑缩放",draft.canvas.animation);
+    mouse.group("操作说明");
+    mouse.paragraph("鼠标左键拖动画面，双击进入或退出全屏。中键切换原始大小与适合窗口。右键打开快捷菜单。漫画模式和适合宽度模式下，滚轮用于纵向滚动。");
+
+    OptionPage bookmarks(pages);bookmarks.group("书签设置");
+    bookmarks.toggle("记住压缩包中的阅读位置",draft.archivePosition);
+    auto manage=compactButton("管理书签…");
+    bookmarks.row(QString("已保存 %1 个书签").arg(favorites.size()),manage);
+    connect(manage,&QPushButton::clicked,&d,[&]{showBookmarks();});
+    bookmarks.paragraph("按 B 添加或移除当前图片书签，Shift+B 切换文件夹书签。加密压缩包只记录压缩包路径，跳过包内文件名和阅读进度。");
+
+    OptionPage quick(pages);quick.group("右键菜单项");
+    quick.toggle("浏览导航",draft.menuNav);quick.toggle("编辑",draft.menuEdit);quick.toggle("书签",draft.menuBookmark);
+    quick.toggle("分组",draft.menuGroup);quick.toggle("幻灯片放映",draft.menuSlideshow);
+    OptionPage folders(pages);folders.group("图片文件夹");
+    auto places=new QListWidget;
+    places->addItems(draft.photoFolders);places->setMinimumHeight(245);folders.rows->addWidget(places);
+    auto paths=new QHBoxLayout;
+    auto add=compactButton("添加…");auto edit=compactButton("修改…");auto del=compactButton("移除");
+    paths->addWidget(add);paths->addWidget(edit);paths->addWidget(del);paths->addStretch();folders.body->addLayout(paths);
+    auto choose=[&](int idx){
+        if(idx<0 || idx>=20) return;
+        auto path=QFileDialog::getExistingDirectory(&d,"图片文件夹",draft.photoFolders.value(idx,browseDir));
+        if(path.isEmpty())return;
+        if(idx==draft.photoFolders.size()){draft.photoFolders.append(path);places->addItem(path);}
+        else {draft.photoFolders[idx]=path;places->item(idx)->setText(path);}
+    };
+    connect(add,&QPushButton::clicked,&d,[&]{choose(int(draft.photoFolders.size()));});
+    connect(edit,&QPushButton::clicked,&d,[&]{choose(places->currentRow());});
+    connect(del,&QPushButton::clicked,&d,[&]{
+        auto row=places->currentRow();if(row<0)return;
+        draft.photoFolders.removeAt(row);delete places->takeItem(row);
+    });
+    folders.group("快速归档");
+    folders.paragraph("Insert 复制到第一个图片文件夹，Ctrl+Insert 移动。最多可设置 20 个文件夹。");
+
+    OptionPage other(pages);other.group("文件列表");
+    other.toggle("打开文件夹时同时浏览子文件夹",draft.recurse);
+    other.choice("排序方式",draft.sort,{"文件名","修改日期","大小","类型","创建日期"});
+    other.toggle("降序",draft.descending);
+    other.choice("RAW 与 JPG / HIF",draft.group,{"不分组","RAW 优先","JPG / HIF 优先"});
+    other.choice("PSD / CLIP 与 JPG / HIF",draft.artGroup,{"不分组","PSD / CLIP 优先","JPG / HIF 优先"});
+    other.group("历史记录");
+    auto clear=compactButton("清空");
+    other.row("清空最近记录和阅读位置",clear);
+    bool eraseHistory=false;
+    connect(clear,&QPushButton::clicked,&d,[&]{eraseHistory=true;clear->setText("确定后清空");clear->setEnabled(false);});
+    OptionPage language(pages);language.group("语言");
+    language.paragraph("中文（简体）");
+    language.number("界面字号",draft.uiFont,12,19," px");
+    auto footer=new QHBoxLayout;footer->setContentsMargins(8,8,8,8);
+    auto reset=compactButton("重置");reset->setObjectName("settingsReset");
+    auto apply=compactButton("确定");apply->setFixedSize(100,32);apply->setObjectName("settingsApply");
+    footer->addWidget(reset);footer->addStretch();footer->addWidget(apply);main->addLayout(footer);
+    connect(apply,&QPushButton::clicked,&d,&QDialog::accept);
+    connect(reset,&QPushButton::clicked,&d,[&]{
+        if(QMessageBox::question(&d,"重置设置","还原默认选项和快捷键？已保存的书签和图片文件夹会保留。",QMessageBox::Yes|QMessageBox::No,QMessageBox::No)!=QMessageBox::Yes)return;
+        draft=Preferences{};draft.photoFolders=prefs.photoFolders;
+        for(auto it=shortcuts.begin();it!=shortcuts.end();++it)it.value()=actions[it.key()]->property("initialKeys").toString();
+        d.accept();
+    });
+    if(d.exec()!=QDialog::Accepted)return;
+#ifdef ASTRA_HAS_SHELL
+    if(shellAfter!=shellBefore) {
+        QString reason;
+        if(!AstraShell::setEnabled(shellAfter,&reason)) {
+            QMessageBox::warning(this,"无法更新资源管理器菜单",reason.isEmpty()?QString("无法写入当前用户的文件关联。"):reason);
+        }
+    }
+#endif
+    for(auto it=shortcuts.cbegin();it!=shortcuts.cend();++it) {
+        auto a=actions.value(it.key());
+        if(a->property("initialKeys").toString()==it.value())settings.remove("keys/"+it.key());
+        else settings.setValue("keys/"+it.key(),it.value());
+        a->setShortcuts(QKeySequence::listFromString(it.value(),QKeySequence::PortableText));
+    }
+    auto old=prefs; prefs=draft;
+    if(old.pinned!=prefs.pinned)setPinned(prefs.pinned);
+    if(old.uiFont!=prefs.uiFont){auto f=qApp->font();f.setPixelSize(prefs.uiFont);qApp->setFont(f);}
+    if(!prefs.remember || eraseHistory){recent.clear();browseDir.clear();}
+    if(!prefs.archivePosition || eraseHistory)archiveKeys.clear();
+    if(slideTimer.isActive())slideTimer.setInterval(1000*prefs.slideSeconds);
+    canvas->setPrefs(prefs.canvas);
+    if(prefs.color!=old.color || prefs.autoRotate!=old.autoRotate)thumbs->reset(prefs.color,prefs.autoRotate);
+    if(current>=0 && old.recurse!=prefs.recurse && !openedPaths.isEmpty())open(openedPaths);
+    else if(current>=0 && (old.sort!=prefs.sort || old.descending!=prefs.descending || old.group!=prefs.group || old.artGroup!=prefs.artGroup ||
+            old.color!=prefs.color || old.autoRotate!=prefs.autoRotate || old.cover!=prefs.cover))
+        sort(prefs.sort,prefs.descending);
+    actions["descending"]->setChecked(prefs.descending);
+    actions["sort"+QString::number(int(prefs.sort))]->setChecked(true);
+    actions["sample"+QString::number(int(prefs.canvas.sampling))]->setChecked(true);
+    actions["group"+QString::number(prefs.group)]->setChecked(true);
+    actions["artGroup"+QString::number(prefs.artGroup)]->setChecked(true);
+    popBar(true,prefs.lockBottom);
+    refreshBars();rearrange();saveSettings();canvas->setFocus();
+}
+void Window::shortcutGuide() {
+    QDialog dialog(this);dialog.setObjectName("aboutView");dialog.setWindowTitle("关于");darkTitleBar(&dialog);
+    dialog.resize(620,540);
+    auto l=new QVBoxLayout(&dialog);l->setContentsMargins(16,16,16,16);l->setSpacing(12);
+    auto banner=new QHBoxLayout;
+    auto logo=new QLabel;
+    logo->setPixmap(qApp->windowIcon().pixmap(QSize(42,42),devicePixelRatioF()));
+    banner->addWidget(logo);banner->addSpacing(5);
+    banner->addWidget(label("AstraView","font-weight:600;font-size:21px;"));
+    banner->addWidget(label(QCoreApplication::applicationVersion(),"color:#afb7c2;"));
+    banner->addStretch();
+    banner->addWidget(label("键盘快捷键","font-weight:600;"));
+    l->addLayout(banner);
+    auto filter=new QLineEdit;filter->setPlaceholderText("查找操作或快捷键");
+    auto list=new QTableWidget;setupTable(list,{"操作","快捷键"});
+    for(auto a:std::as_const(actions)) {
+        if(a->shortcuts().isEmpty())continue;
+        int row=list->rowCount();list->insertRow(row);
+        list->setItem(row,0,new QTableWidgetItem(a->text()));
+        list->setItem(row,1,new QTableWidgetItem(QKeySequence::listToString(a->shortcuts(),QKeySequence::NativeText)));
+    }
+    list->sortItems(0);l->addWidget(filter);l->addWidget(list,1);
+    connect(filter,&QLineEdit::textChanged,&dialog,[list](const QString &text) {
+        for(int i=0;i<list->rowCount();++i)list->setRowHidden(i,!(list->item(i,0)->text()+" "+list->item(i,1)->text()).contains(text,Qt::CaseInsensitive));
+    });
+    l->addWidget(label("F5 → 键盘  可编辑快捷键","color:#adb6bf"));
+    dialog.exec();
+}
+void Window::showBookmarks() {
+    QDialog d(this);d.setWindowTitle("书签管理器");d.resize(680,400);darkTitleBar(&d);
+    auto l=new QVBoxLayout(&d);auto list=new QListWidget;l->addWidget(list,1);
+    for(const auto &value:std::as_const(favorites)) {
+        auto pair=QJsonDocument::fromJson(value.toUtf8()).array();
+        if(pair.size()!=2)continue;
+        auto path=QDir::toNativeSeparators(pair[0].toString());
+        if(!pair[1].toString().isEmpty())path+="  ›  "+pair[1].toString();
+        auto item=new QListWidgetItem(path,list);item->setData(Qt::UserRole,value);item->setToolTip(path);
+    }
+    auto row=new QHBoxLayout;
+    auto remove=compactButton("移除");auto clear=compactButton("清空书签");auto open=compactButton("打开");auto done=compactButton("关闭");
+    open->setProperty("primary",true);
+    row->addWidget(remove);row->addWidget(clear);row->addStretch();row->addWidget(done);row->addWidget(open);l->addLayout(row);
+    connect(remove,&QPushButton::clicked,&d,[list,this]{
+        if(!list->currentItem())return;
+        favorites.removeAll(list->currentItem()->data(Qt::UserRole).toString()); delete list->takeItem(list->currentRow());
+    });
+    connect(clear,&QPushButton::clicked,&d,[&]{
+        if(QMessageBox::question(&d,"清空书签","确认移除所有已保存的书签？",QMessageBox::Yes|QMessageBox::No,QMessageBox::No)==QMessageBox::Yes) {favorites.clear();list->clear();}
+    });
+    connect(list,&QListWidget::itemActivated,&d,&QDialog::accept);
+    connect(open,&QPushButton::clicked,&d,&QDialog::accept);
+    connect(done,&QPushButton::clicked,&d,&QDialog::reject);
+    if(d.exec()==QDialog::Accepted && list->currentItem())openSaved(list->currentItem()->data(Qt::UserRole).toString());
+    settings.setValue("bookmarks",favorites);
+}
+void Window::hdrInfo() {
+    QDialog dialog(this);darkTitleBar(&dialog);dialog.setWindowTitle("HDR 设置");
+    auto l=new QVBoxLayout(&dialog);l->setContentsMargins(18,18,18,18);l->setSpacing(12);
+    auto heading=[&](QString text){l->addWidget(label(text,"font-weight:600; font-size:16px;"));};
+    heading("显示信息");
+    l->addWidget(label(QString("%1    %2 × %3").arg(screen()->name()).arg(qRound(screen()->size().width()*screen()->devicePixelRatio())).arg(qRound(screen()->size().height()*screen()->devicePixelRatio()))));
+#ifdef Q_OS_WIN
+    auto monitor=MonitorFromWindow(reinterpret_cast<HWND>(winId()),MONITOR_DEFAULTTONEAREST);
+    IDXGIFactory1 *factory=nullptr;
+    if(SUCCEEDED(CreateDXGIFactory1(IID_PPV_ARGS(&factory)))) {
+        IDXGIAdapter1 *adapter=nullptr;
+        for(UINT i=0;factory->EnumAdapters1(i,&adapter)==S_OK;++i) {
+            IDXGIOutput *output=nullptr;
+            for(UINT j=0;adapter->EnumOutputs(j,&output)==S_OK;++j) {
+                IDXGIOutput6 *out=nullptr;
+                if(SUCCEEDED(output->QueryInterface(IID_PPV_ARGS(&out)))) {
+                    DXGI_OUTPUT_DESC1 desc{};
+                    if(SUCCEEDED(out->GetDesc1(&desc)) && desc.Monitor==monitor) {
+                        l->addWidget(label(QString("Windows HDR    %1    %2 位 / 通道")
+                          .arg(desc.ColorSpace==DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020?"开启":"关闭").arg(desc.BitsPerColor)));
+                        if(desc.MaxLuminance>0)l->addWidget(label(QString("最大亮度    %1 nits").arg(desc.MaxLuminance,0,'f',0)));
+                        if(desc.MaxFullFrameLuminance>0)l->addWidget(label(QString("全屏最大亮度    %1 nits").arg(desc.MaxFullFrameLuminance,0,'f',0)));
+                    }
+                    out->Release();
+                }
+                output->Release();
+            }
+            adapter->Release();
+        }
+        factory->Release();
+    }
+#endif
+    heading("图像信息");
+    l->addWidget(label(loaded()?photo.format+"  ·  "+(photo.profile.isEmpty()?"未标记色彩空间":photo.profile):QString("无信息")));
+    heading("HDR 输出");
+    l->addWidget(label("当前绘图后端以 SDR 显示，暂不支持原生 HDR 输出。","color:#edc68c;"));
+#ifdef Q_OS_WIN
+    auto display=compactButton("打开 Windows 显示设置");
+    connect(display,&QPushButton::clicked,&dialog,[]{QDesktopServices::openUrl(QUrl("ms-settings:display"));});
+    l->addWidget(display);
+#endif
+    auto close=compactButton("关闭");connect(close,&QPushButton::clicked,&dialog,&QDialog::accept);l->addWidget(close);
+    dialog.exec();
+}
+} // namespace view
+
+

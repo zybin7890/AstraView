@@ -1,0 +1,44 @@
+# 构建 AstraView
+
+## Windows 11 x64
+
+发行构建采用 CMake、Ninja、WinLibs GCC 16.2 和 Qt 6.9.2 MinGW x64。自有代码采用 C23 和 C++26。请使用匹配架构的 GCC 和 Qt，将 CMake、Ninja、GCC 放进 PATH。需要 7-Zip 26.06 x64 与静态 zlib。Windows 发行包还启用了 libavif 和 dav1d，见下方编解码器说明。
+
+在 PowerShell 7 中设置 `QT_ROOT` 为 Qt 前缀目录，其中包含 bin、lib、plugins 和 translations。安装包需要 Inno Setup 6，压缩便携包需要 7-Zip。把 ISCC.exe 加入 PATH 或显式传入 `-Iscc`。
+
+```powershell
+$env:Path = "$env:QT_ROOT\bin;$env:Path"
+$env:QT_PLUGIN_PATH = "$env:QT_ROOT\plugins"
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release "-DCMAKE_PREFIX_PATH=$env:QT_ROOT" "-DZLIB_ROOT=$env:ZLIB_ROOT" "-DASTRA_AVIF_PREFIX=$env:AVIF_PREFIX" "-DCMAKE_EXE_LINKER_FLAGS_RELEASE=-s" "-DCMAKE_MODULE_LINKER_FLAGS_RELEASE=-s"
+cmake --build build --parallel 4
+ctest --test-dir build --no-tests=error --output-on-failure
+./packaging/windows.ps1 -Build build -Qt $env:QT_ROOT -Destination dist
+```
+
+打包脚本在指定目录生成独立的程序子目录、便携 ZIP 和安装包。再次运行时请选择新的输出目录。只准备可运行目录时传入 `-StageOnly`。
+
+## Debian 13 amd64
+
+```sh
+sudo apt install build-essential cmake ninja-build qt6-base-dev qt6-base-dev-tools qt6-qpa-plugins dpkg-dev desktop-file-utils 7zip zlib1g-dev libsqlite3-0 qt6-image-formats-plugins kimageformat6-plugins libqt6svg6
+bash packaging/debian.sh
+```
+
+脚本会编译、运行测试并检查软件包。成品在 dist 目录内。指定 `BUILD_DIR` 可以复用之前的 Ninja 构建目录。系统 GCC 14 使用 `-std=c++2c`。
+
+## Windows 图像解码器
+
+`ZLIB_ROOT` 指向带有头文件和静态库的 zlib 1.4 前缀。未设置 `AVIF_PREFIX` 时，可用的 AVIF 格式取决于 WIC。发布配置优先使用独立的 libavif 解码器。前缀中需要 include/avif/avif.h、lib/libavif.a、lib/libdav1d.a。
+
+使用 [dav1d 1.5.5](https://download.videolan.org/pub/videolan/dav1d/1.5.5/) 和 [libavif 1.4.2](https://github.com/AOMediaCodec/libavif/releases/tag/v1.4.2) 的发行源，准备好 Meson、pkg-config 和 NASM。以下命令在两份源码的上级目录中运行，建议使用不含空格的构建路径。
+
+```powershell
+meson setup dav-build dav1d-1.5.5 --prefix "$env:AVIF_PREFIX" --libdir lib --default-library static --buildtype minsize -Denable_tools=false -Denable_tests=false -Denable_examples=false -Db_ndebug=true
+meson install -C dav-build
+$env:PKG_CONFIG_PATH = "$env:AVIF_PREFIX\lib\pkgconfig"
+cmake -S libavif-1.4.2 -B avif-build -G Ninja "-DCMAKE_INSTALL_PREFIX=$env:AVIF_PREFIX" "-DCMAKE_PREFIX_PATH=$env:AVIF_PREFIX" -DCMAKE_BUILD_TYPE=MinSizeRel -DBUILD_SHARED_LIBS=OFF -DAVIF_CODEC_DAV1D=SYSTEM -DAVIF_CODEC_AOM=OFF -DAVIF_CODEC_RAV1E=OFF -DAVIF_LIBYUV=OFF -DAVIF_LIBSHARPYUV=OFF -DAVIF_BUILD_APPS=OFF -DAVIF_BUILD_TESTS=OFF
+cmake --build avif-build
+cmake --install avif-build
+```
+
+7-Zip、Qt 各 DLL 及插件保留为可替换文件。可参考 [第三方组件清单](THIRD_PARTY.md) 查找相应的源码、许可证和署名。

@@ -1,0 +1,18 @@
+<svg viewBox="0 0 256 256" width="256" height="256" xmlns="http://www.w3.org/2000/svg">
+<defs>
+ <linearGradient id="rose" x1=".15" x2=".8" y1=".9" y2=".2"><stop stop-color="#6642fc"/><stop offset=".56" stop-color="#f74491"/><stop offset="1" stop-color="#ff9c4e"/></linearGradient>
+ <linearGradient id="blue" x1=".3" y1="0" x2=".68" y2="1"><stop stop-color="#38dfff"/><stop offset=".55" stop-color="#0a83fb"/><stop offset="1" stop-color="#3023b1"/></linearGradient>
+ <linearGradient id="teal" x1=".35" x2=".82" y1=".18" y2="1"><stop stop-color="#63ffdb"/><stop offset="1" stop-color="#00aed4"/></linearGradient>
+ <linearGradient id="green" x1=".1" x2=".8" y1="0" y2="1"><stop stop-color="#d2ff92"/><stop offset=".44" stop-color="#36f595"/><stop offset="1" stop-color="#00ae7a"/></linearGradient>
+ <linearGradient id="sun" x1=".3" x2=".7" y1=".1" y2=".96"><stop stop-color="#fffeb0"/><stop offset="1" stop-color="#ffb328"/></linearGradient>
+</defs>
+<g transform="rotate(-12 119 116)"><rect x="27" y="34" width="188" height="174" rx="36" fill="url(#rose)"/></g>
+<g transform="rotate(7 135 148)">
+ <rect x="33" y="65" width="201" height="166" rx="34" fill="#13288e"/>
+ <rect x="33" y="62" width="201" height="166" rx="34" fill="url(#blue)"/>
+ <path d="M36 99Q36 65 71 65H196Q231 65 231 99" fill="none" stroke="#fff" stroke-width="4" opacity=".5"/>
+ <circle cx="91" cy="115" r="24" fill="url(#sun)"/>
+ <path d="M52 222L156 116Q173 98 192 117L234 158V194Q234 228 200 228H68Q57 228 52 222Z" fill="url(#teal)"/>
+ <path d="M33 174L62 151Q80 135 101 150L210 227Q203 228 199 228H67Q33 228 33 194Z" fill="url(#green)"/>
+ <path d="M56 226L113 160L210 227Q204 228 198 228H68Q61 228 56 226Z" fill="#006e95" opacity=".22"/>
+</g></svg>

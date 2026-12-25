@@ -1,0 +1,393 @@
+#include "source.h"
+#include "artwork.h"
+#include <QBuffer>
+#include <QColorSpace>
+#include <QCoreApplication>
+#include <QDirIterator>
+#include <QElapsedTimer>
+#include <QFile>
+#include <QImageReader>
+#include <QImageWriter>
+#include <QLocale>
+#include <QProcess>
+#include <QRegularExpression>
+#include <QSet>
+#include <QStandardPaths>
+#include <algorithm>
+
+namespace view {
+ArchivePassword::ArchivePassword(const QString &value) : bytes(value.toUtf8()) {
+    static std::atomic<quint64> counter{};
+    session=++counter;
+}
+ArchivePassword::~ArchivePassword() {
+    if(!bytes.isEmpty()) {
+        volatile char *p=bytes.data();
+        for(qsizetype i=0;i<bytes.size();++i)p[i]=0;
+    }
+}
+
+QString Entry::label() const {
+    if (clipboard()) return QStringLiteral("剪贴板.png");
+    return QFileInfo(QDir::fromNativeSeparators(inArchive() ? member : path)).fileName();
+}
+QString Entry::location() const {
+    if (clipboard()) return QStringLiteral("剪贴板");
+    return QDir::toNativeSeparators(path) + (inArchive() ? QStringLiteral("  ›  ") + member : QString{});
+}
+QString Entry::key() const {
+    return path + QChar(0) + member + QChar(0) + QString::number(bytes) + QChar(0)
+        + QString::number(modified.toMSecsSinceEpoch()) + QChar(0) + QString::number(memory.cacheKey())
+        + QChar(0) + QString::number(password?password->session:0)
+        + QChar(0) + QString::number(page);
+}
+int Photo::cost() const {
+    return qMax(1, int((image.sizeInBytes() + compressed.size() + exif.size()) / 1024));
+}
+int Collection::currentIndex() const {
+    if (entries.isEmpty()) return -1;
+    if (!selectedKey.isEmpty()) {
+        for (int i = 0; i < entries.size(); ++i)
+            if (entries[i].key() == selectedKey) return i;
+    }
+    return 0;
+}
+
+QString codecPath() {
+#ifdef Q_OS_WIN
+    const QString bundled = QCoreApplication::applicationDirPath() + "/7z.exe";
+    if (QFileInfo::exists(bundled)) return bundled;
+    return QStandardPaths::findExecutable("7z.exe", {
+        qEnvironmentVariable("ProgramFiles") + "/7-Zip",
+        qEnvironmentVariable("ProgramW6432") + "/7-Zip"
+    });
+#else
+    auto codec = QStandardPaths::findExecutable("7zz");
+    return codec.isEmpty() ? QStandardPaths::findExecutable("7z") : codec;
+#endif
+}
+
+QStringList imageExtensions() {
+    static const QStringList extensions = [] {
+        QStringList out;
+        for (const auto &name : QImageReader::supportedImageFormats())
+            out << QString::fromLatin1(name).toLower();
+        if (out.contains("jpeg")) out << "jpg" << "jpe" << "jfif";
+        if (out.contains("tiff")) out << "tif";
+        if (out.contains("heif")) out << "heic";
+        if (out.contains("png")) out << "apng";
+        out << "psd" << "psb" << "clip";
+        out.removeDuplicates();
+        out.sort();
+        return out;
+    }();
+    return extensions;
+}
+QStringList archiveExtensions() {
+    return {"zip","cbz","7z","cb7","rar","cbr","tar","cbt"};
+}
+QStringList writeFormats() {
+    QStringList out;
+    const auto supported = QImageWriter::supportedImageFormats();
+    for (const auto &fmt : {"png","jpg","webp","tiff","bmp","avif","heif"})
+        if (supported.contains(fmt)) out << fmt;
+    return out;
+}
+bool supported(const QString &path) {
+    return imageExtensions().contains(QFileInfo(path).suffix().toLower());
+}
+bool archiveFile(const QString &path) {
+    return archiveExtensions().contains(QFileInfo(path).suffix().toLower());
+}
+QString dialogFilter() {
+    const auto images = imageExtensions().join(" *.");
+    const auto archives = archiveExtensions().join(" *.");
+    return QString("图片与压缩包 (*.%1 *.%2);;图片 (*.%1);;压缩包 (*.%2);;所有文件 (*)")
+        .arg(images, archives);
+}
+QString displaySize(qint64 size) {
+    if (size < 0) return QStringLiteral("未知");
+    return QLocale::c().formattedDataSize(size, 1, QLocale::DataSizeTraditionalFormat);
+}
+
+namespace {
+constexpr qint64 maxMemberSize = 192LL * 1024 * 1024;
+struct CodecResult { QByteArray bytes; QString error; bool locked=false; };
+CodecResult runCodec(const QStringList &args, qint64 limit, const Cancel &cancel,const Secret &password={}) {
+    const auto exe = codecPath();
+    if (exe.isEmpty()) return {{}, "压缩包阅读需要 7-Zip，请检查安装。"};
+    QProcess proc;
+    if(!password)proc.setStandardInputFile(QProcess::nullDevice());
+    proc.setWorkingDirectory(QCoreApplication::applicationDirPath());
+    proc.start(exe, args, password?QIODevice::ReadWrite:QIODevice::ReadOnly);
+    if (!proc.waitForStarted(4000)) return {{}, "无法启动 7-Zip。"};
+    if(password) {
+        // The codec requests the password on its private stdin. No shell, arguments or temp files.
+        proc.write(password->bytes.constData(),password->bytes.size());
+        proc.write("\n",1);
+        proc.closeWriteChannel();
+    }
+    QElapsedTimer elapsed;
+    elapsed.start();
+    QByteArray result;
+    bool authPrompt=false;
+    auto inspect=[&](const QByteArray &diagnostic) {
+        if(diagnostic.contains("Enter password")||diagnostic.contains("Wrong password")||
+           diagnostic.contains("encrypted archive")||diagnostic.contains("encrypted file"))authPrompt=true;
+    };
+    while (proc.state() != QProcess::NotRunning) {
+        proc.waitForReadyRead(30);
+        inspect(proc.readAllStandardError());
+        result.append(proc.readAllStandardOutput());
+        if (cancelled(cancel) || result.size() > limit || elapsed.elapsed() > 30000) {
+            proc.kill();
+            proc.waitForFinished(1000);
+            return {{}, cancelled(cancel) ? "已取消" : "压缩包读取超时或数据过大。"};
+        }
+    }
+    result.append(proc.readAllStandardOutput());
+    inspect(proc.readAllStandardError());
+    if (proc.exitStatus() != QProcess::NormalExit || proc.exitCode() != 0 || result.size() > limit) {
+        if(args.first()=="l")inspect(result);
+        if(authPrompt)return {{},password?"密码不正确或加密文件已损坏。":"此压缩包需要密码。",true};
+        return {{}, "无法读取压缩包，可能已损坏或格式不受支持。"};
+    }
+    return {std::move(result), {}};
+}
+void listArchive(Collection &out, const QFileInfo &file, const Cancel &cancel,const Passwords &passwords) {
+    const QString path = file.absoluteFilePath();
+    const auto password=passwords.value(path);
+    auto result = runCodec({"l","-slt","-ba","-sccUTF-8","-bsp0","--",path}, 16LL*1024*1024, cancel,password);
+    if(result.locked && out.lockedArchive.isEmpty() && (!passwords.contains(path)||password))out.lockedArchive=path;
+    if (!result.error.isEmpty()) { out.error = result.error; return; }
+    QString member;
+    QDateTime date;
+    qint64 size = -1;
+    bool skip = false;
+    bool encrypted = false, verified = false;
+    const qsizetype initialCount=out.entries.size();
+    qsizetype start = 0;
+    auto &data = result.bytes;
+    data.append("\n\n");
+    while (start < data.size()) {
+        if (cancelled(cancel)) return;
+        auto end = data.indexOf('\n', start);
+        if (end < 0) break;
+        auto line = QString::fromUtf8(data.constData() + start, end - start);
+        if (line.endsWith('\r')) line.chop(1);
+        start = end + 1;
+        if (line.isEmpty()) {
+            // No member ever becomes a disk path. Reject list-file syntax and ambiguous data.
+            if (!skip && size >= 0 && size <= maxMemberSize && !member.isEmpty() &&
+                !member.startsWith('@') && !member.contains(QChar(0)) && supported(member)) {
+                if(encrypted && !password) {
+                    if(!passwords.contains(path) && out.lockedArchive.isEmpty())out.lockedArchive=path;
+                    out.error="已跳过需要密码的图片。";
+                } else {
+                    if(encrypted && !verified) {
+                        const auto check=runCodec({"t","-spd","-ssc","-sccUTF-8","-bso2","-bse2","-bsp0","--",path,member},65536,cancel,password);
+                        if(!check.error.isEmpty()) {
+                            if(check.locked && out.lockedArchive.isEmpty())out.lockedArchive=path;
+                            out.entries.resize(initialCount);out.error=check.error;return;
+                        }
+                        verified=true;
+                    }
+                    out.entries.push_back({path, member, size, date.isValid()?date:file.lastModified(),{},password});
+                }
+            }
+            skip = false; encrypted=false; size = -1; member.clear(); date = {};
+        } else if (line.startsWith("Path = ")) {
+            if (!member.isEmpty()) skip = true;
+            member = line.mid(7);
+        } else if (line == "Folder = +" || line.startsWith("Symbolic Link = ") ||
+                   line.startsWith("Hard Link = ")) {
+            skip = true;
+        } else if (line == "Encrypted = +") {
+            encrypted = true;
+        } else if (line.startsWith("Size = ")) {
+            bool ok = false;
+            size = line.mid(7).toLongLong(&ok);
+            if (!ok) skip = true;
+        } else if (line.startsWith("Modified = ")) {
+            date = QDateTime::fromString(line.mid(11, 19), "yyyy-MM-dd HH:mm:ss");
+        }
+    }
+}
+int naturalCompare(QStringView a, QStringView b) {
+    // Numeric filenames use natural order even on Linux systems using the C locale.
+    qsizetype i = 0, j = 0;
+    while (i < a.size() && j < b.size()) {
+        if (a[i].isDigit() && b[j].isDigit()) {
+            qsizetype ia = i, jb = j;
+            while (i < a.size() && a[i].isDigit()) ++i;
+            while (j < b.size() && b[j].isDigit()) ++j;
+            while (ia < i && a[ia] == '0') ++ia;
+            while (jb < j && b[jb] == '0') ++jb;
+            if (i-ia != j-jb) return i-ia < j-jb ? -1 : 1;
+            const auto cmp = a.mid(ia, i-ia).compare(b.mid(jb, j-jb));
+            if (cmp != 0) return cmp;
+        } else {
+            auto ac = a[i++].toCaseFolded(), bc = b[j++].toCaseFolded();
+            if (ac != bc) return ac < bc ? -1 : 1;
+        }
+    }
+    if (i != a.size() || j != b.size()) return i == a.size() ? -1 : 1;
+    return a.compare(b);
+}
+}
+
+void sortEntries(QList<Entry> &entries, Sort sort, bool descending) {
+    QHash<QString, QDateTime> created;
+    if (sort == Sort::Created) for (const auto &e : std::as_const(entries))
+        if (!created.contains(e.path)) created.insert(e.path, QFileInfo(e.path).birthTime());
+    std::stable_sort(entries.begin(), entries.end(), [&](const Entry &a, const Entry &b) {
+        const auto &an = a.inArchive() ? a.member : a.path;
+        const auto &bn = b.inArchive() ? b.member : b.path;
+        auto cmp = [](const auto &lhs, const auto &rhs) { return lhs < rhs ? -1 : lhs > rhs ? 1 : 0; };
+        int order = 0;
+        switch (sort) {
+        case Sort::Name: break;
+        case Sort::Date: order = cmp(a.modified, b.modified); break;
+        case Sort::Size: order = cmp(a.bytes, b.bytes); break;
+        case Sort::Created: order = cmp(created.value(a.path), created.value(b.path)); break;
+        case Sort::Type: order = QString::compare(QFileInfo(an).suffix(), QFileInfo(bn).suffix(), Qt::CaseInsensitive); break;
+        }
+        if (!order && (a.inArchive() || b.inArchive())) order = naturalCompare(a.path, b.path);
+        if (!order) order = naturalCompare(an, bn);
+        return descending ? order > 0 : order < 0;
+    });
+}
+
+Collection scan(const QStringList &paths, bool recursive, const Cancel &cancel,const Passwords &passwords) {
+    Collection out;
+    QSet<QString> seen;
+    auto append = [&](const QFileInfo &info, bool selected) {
+        const auto path = info.absoluteFilePath();
+        if (seen.contains(path)) return;
+        seen.insert(path);
+        const Entry entry{path, {}, info.size(), info.lastModified(), {}};
+        if (selected) out.selectedKey = entry.key();
+        out.entries.push_back(entry);
+    };
+    for (auto &input : paths) {
+        if (cancelled(cancel)) { out.cancelled = true; break; }
+        auto info = QFileInfo(input);
+        if (!info.exists()) { out.error = "找不到文件或文件夹。"; continue; }
+        const bool folder = info.isDir();
+        if (!folder && archiveFile(input)) {
+            listArchive(out, info, cancel,passwords);
+            continue;
+        }
+        if (!folder && !info.isFile()) continue;
+        if (!folder && (paths.size() > 1 || !supported(input))) {
+            if (supported(input) || QImageReader(info.absoluteFilePath()).canRead()) append(info, false);
+            else out.error = "无法识别图片格式。";
+            continue;
+        }
+        if (!folder) append(info, true);
+        QDirIterator it(folder ? info.absoluteFilePath() : info.absolutePath(),
+            QDir::Files | QDir::Readable,
+            recursive && folder ? QDirIterator::Subdirectories : QDirIterator::NoIteratorFlags);
+        while (it.hasNext()) {
+            if (cancelled(cancel)) { out.cancelled = true; break; }
+            auto next = it.nextFileInfo();
+            if (supported(next.fileName())) append(next, false);
+        }
+    }
+    if (out.entries.isEmpty() && out.error.isEmpty()) out.error = "这里没有可显示的图片。";
+    return out;
+}
+
+static void normalizeColor(Photo &out,bool manageColor) {
+    out.image.setDevicePixelRatio(1.0);
+    const auto color=out.image.colorSpace();
+    out.profile=color.description();
+    if(manageColor && color.isValid() && color!=QColorSpace::SRgb) {
+        auto srgb=out.image.convertedToColorSpace(QColorSpace::SRgb);
+        if(!srgb.isNull())out.image=std::move(srgb);
+    }
+}
+Photo readPhoto(const Entry &entry, bool manageColor, int thumbSide, const Cancel &cancel, bool autoRotate) {
+    Photo out;
+    if (cancelled(cancel)) return out;
+    if (entry.clipboard()) {
+        out.image = entry.memory;
+        if (thumbSide > 0) out.image = out.image.scaled(thumbSide, thumbSide, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+        out.profile = out.image.colorSpace().description();
+        out.format = "剪贴板";
+        return out;
+    }
+    QFile file(entry.path);
+    QBuffer stream;
+    QIODevice *device = &file;
+    if (entry.inArchive()) {
+        auto data = runCodec({"x","-so","-spd","-ssc","-y","-sccUTF-8","-bso2","-bse2","-bsp0","--",entry.path,entry.member},
+                             maxMemberSize, cancel,entry.password);
+        if (!data.error.isEmpty()) {
+            out.error = data.error;
+#ifdef Q_OS_LINUX
+            const auto extension=QFileInfo(entry.path).suffix().toLower();
+            if(!data.locked && !cancelled(cancel) && (extension=="rar" || extension=="cbr"))
+                out.error+="  Debian 的压缩 RAR / CBR 文件可能需要 7zip-rar。";
+#endif
+            return out;
+        }
+        if (data.bytes.size() != entry.bytes) { out.error = "压缩包内同名文件或数据长度有误。"; return out; }
+        stream.setData(data.bytes);
+        device = &stream;
+    }
+    if (!device->open(QIODevice::ReadOnly)) { out.error = "无法打开文件，可能已被移动或正在使用。"; return out; }
+    auto signature=device->peek(8);
+    if(signature=="CSFCHUNK" || signature.startsWith("8BPS")) {
+        const bool clip=signature=="CSFCHUNK";
+        out.format=clip?"CLIP":signature.mid(4,2)==QByteArray("\x00\x02",2)?"PSB":"PSD";
+        out.image=clip?clipPreview(*device,thumbSide,cancel,out.error):
+                       photoshopComposite(*device,thumbSide,cancel,out.error);
+        if(!out.image.isNull()) {
+            normalizeColor(out,manageColor);
+            out.meta.emplaceBack("图像内容",clip?"嵌入的画布预览":"合成图像");
+        }
+        return out;
+    }
+    const QByteArray header = thumbSide > 0 ? QByteArray{} : device->peek(512 * 1024);
+    // Archive members are byte streams. Give name-sensitive handlers (RAW, TGA)
+    // the same extension hint that a QFile supplies, while keeping sniffing on.
+    const auto hint = QFileInfo(entry.label()).suffix().toLower().toLatin1();
+    QImageReader reader(device,hint);
+    reader.setAutoTransform(autoRotate);
+    if (!reader.canRead()) {
+        out.error = "无法解码这张图片。请检查文件格式或图像插件。";
+        return out;
+    }
+    if(!thumbSide) {
+        // The Qt TIFF handler seeks while probing dimensions. Query pages first.
+        out.page=entry.page;
+        out.frames=qBound(1,reader.imageCount(),1000000);
+        out.animated=reader.supportsAnimation() && out.frames>1;
+    }
+    if(entry.page>0 && !reader.jumpToImage(entry.page)) {
+        out.error="无法读取指定页面。";
+        return out;
+    }
+    const auto size = reader.size();
+    if (size.isValid() && qint64(size.width()) * size.height() > 128LL*1024*1024) {
+        out.error = "图片分辨率过大，无法安全载入。"; return out;
+    }
+    if (thumbSide > 0 && size.isValid() && qMax(size.width(),size.height()) > thumbSide) {
+        auto target = size.scaled(thumbSide,thumbSide,Qt::KeepAspectRatio).expandedTo(QSize(1,1));
+        reader.setScaledSize(target);
+    }
+    out.format = QString::fromLatin1(reader.format()).toUpper();
+    if (!thumbSide) {
+        if (out.animated && entry.inArchive()) out.compressed = stream.data();
+        out.meta = readExif(header);
+        out.exif = exifPayload(header);
+    }
+    if (cancelled(cancel)) return {};
+    out.image = reader.read();
+    if (out.image.isNull()) { out.error = "图片损坏、内存不足或解码器无法处理此文件。"; return out; }
+    normalizeColor(out,manageColor);
+    return out;
+}
+
+} // namespace view

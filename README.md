@@ -1,0 +1,36 @@
+# AstraView
+
+按一下 `F` 打开整个文件夹，也可以直接拖入一张照片或一整本漫画。鼠标移到窗口上下边缘，菜单和播放控制就会出现。
+
+[下载安装包](https://github.com/zybin7890/AstraView/releases/latest) · [操作手册和格式支持](view/README.md) · [从源码构建](BUILDING.md)
+
+<p><img src="docs/photo.png" width="49%" alt="显示照片与顶部工具栏"> <img src="docs/controls.png" width="49%" alt="鼠标移到底部后显示浏览控件"></p>
+
+## 从第一张图开始
+
+| 想做什么 | 操作 |
+| --- | --- |
+| 快速翻图 | 左右方向键切换，按 T 显示缩略图，Enter 打开选择器 |
+| 检查细节 | 滚轮围绕指针缩放，按住左键平移，0 查看原始大小 |
+| 看漫画 | 7 左起双页，6 右起双页，5 连续滚动，8 适合宽度 |
+| 选一块区域 | 按 C 框选，Ctrl+C 复制，Enter 另存 |
+| 调色和批量转换 | Ctrl+G 调整，Ctrl+T 批量转换 |
+| 看拍摄信息 | Tab 打开图像信息，Ctrl+Shift+C 复制 |
+
+压缩包内的图片通过内存读取。可以打开 PSD、PSB 保存的合成图和 CLIP 内嵌的画布预览。动画按帧播放，转换为静态图片时采用首帧。
+
+Windows 安装包带 AVIF 解码器，HEIC 和相机 RAW 支持取决于系统已有的 WIC 扩展。Debian 使用 Qt 图像插件和 KImageFormats。部分 RAR、CBR 需要另装 7zip-rar。1.0 的显示路径为 SDR，HDR 面板用于查看图像和屏幕信息。
+
+## 安装
+
+Windows 11 x64 可选当前用户安装包或便携 ZIP。便携版请完整解压后再打开 `AstraView.exe`。发行包未做代码签名，可按同一版本的 `SHA256SUMS.txt` 核对文件。
+
+Debian 13 amd64 下载 DEB 后，在下载目录运行以下命令。
+
+```sh
+sudo apt install ./astraview_1.0.0_amd64.deb
+```
+
+## 许可
+
+[自有代码许可](LICENSE) 允许非商业使用和修改。商业用途、部分或完整的 Rust 改写需另获书面许可。[第三方组件](THIRD_PARTY.md) 各自沿用原许可。
