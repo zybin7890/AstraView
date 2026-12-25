@@ -3,6 +3,7 @@
 #include "design.h"
 #include "filmstrip.h"
 #include "panels.h"
+#include "rasterfixtures.h"
 #include <QApplication>
 #include <QBuffer>
 #include <QComboBox>
@@ -22,10 +23,12 @@
 #include <QProcess>
 #include <QPushButton>
 #include <QScreen>
+#include <QScrollArea>
 #include <QSignalSpy>
 #include <QSlider>
 #include <QSpinBox>
 #include <QStackedWidget>
+#include <QTableWidget>
 #include <QTemporaryDir>
 #include <QTest>
 #include <QToolButton>
@@ -560,6 +563,214 @@ private slots:
         w.close();
     }
 #endif
+    void apngCompositing() {
+        QVERIFY(QMovie::supportedFormats().contains("apng"));
+        auto bytes=fixtures::apng(false,3);
+        QBuffer stream(&bytes);
+        QVERIFY(stream.open(QIODevice::ReadOnly));
+        QImageReader reader(&stream,"apng");
+        QVERIFY(reader.canRead());QVERIFY(reader.supportsAnimation());
+        QCOMPARE(reader.imageCount(),4);QCOMPARE(reader.loopCount(),2);
+        QCOMPARE(reader.size(),QSize(420,260));
+        const QColor base(26,62,99);
+        const auto firstFrame=reader.read();
+        QCOMPARE(firstFrame.pixelColor(12,12),base);
+        QCOMPARE(firstFrame.colorSpace(),QColorSpace(QColorSpace::SRgb));
+        QCOMPARE(reader.nextImageDelay(),180);
+        const auto over=reader.read();
+        QCOMPARE(reader.nextImageDelay(),320);
+        const auto blend=over.pixelColor(12,12);
+        QVERIFY(qAbs(blend.red()-135)<=1 && qAbs(blend.green()-89)<=1 && qAbs(blend.blue()-62)<=1);
+        QCOMPARE(blend.alpha(),255);
+        const auto replace=reader.read();
+        QCOMPARE(reader.nextImageDelay(),240);
+        QCOMPARE(replace.pixelColor(12,12),base);
+        QCOMPARE(replace.pixelColor(152,12),QColor(37,220,163,198));
+        const auto clear=reader.read();
+        QCOMPARE(reader.nextImageDelay(),125);
+        QCOMPARE(clear.pixelColor(12,12),base);
+        QCOMPARE(clear.pixelColor(152,12).alpha(),0);
+        QCOMPARE(clear.pixelColor(292,12).alpha(),0);
+        QCOMPARE(clear.pixelColor(350,130),QColor("#fcb834"));
+        QVERIFY(!reader.canRead());QVERIFY(!reader.jumpToImage(4));
+        QVERIFY(reader.jumpToImage(1));QCOMPARE(reader.read(),over);
+        QVERIFY(reader.jumpToNextImage());QCOMPARE(reader.read(),replace);
+        QVERIFY(reader.jumpToImage(0));QCOMPARE(reader.read(),firstFrame);
+        QVERIFY(reader.jumpToImage(3));QCOMPARE(reader.read(),clear);
+
+        auto invalid=fixtures::apng(false,1,true);
+        QBuffer corrupt(&invalid);QVERIFY(corrupt.open(QIODevice::ReadOnly));
+        QImageReader bad(&corrupt,"apng");QVERIFY(!bad.canRead());
+        auto broken=fixtures::apng();
+        broken[broken.indexOf("fdAT")+8]^=1;
+        QBuffer damaged(&broken);QVERIFY(damaged.open(QIODevice::ReadOnly));
+        QImageReader crc(&damaged,"apng");QVERIFY(!crc.read().isNull());QVERIFY(crc.read().isNull());
+    }
+    void apngPalette() {
+        auto data=fixtures::indexedPng();
+        QBuffer input(&data);QVERIFY(input.open(QIODevice::ReadOnly));
+        QImageReader reader(&input,"apng");
+        QCOMPARE(reader.imageCount(),3);
+        const auto start=reader.read();
+        QCOMPARE(start.pixelColor(0,0),QColor(Qt::red));
+        QCOMPARE(start.pixelColor(1,0),QColor(0,255,0,128));
+        QCOMPARE(start.pixelColor(2,0).alpha(),0);
+        QCOMPARE(reader.nextImageDelay(),1);
+        const auto middle=reader.read();
+        QCOMPARE(middle.pixelColor(0,0).alpha(),0);
+        QCOMPARE(middle.pixelColor(1,0),QColor(0,255,0,128));
+        QCOMPARE(reader.nextImageDelay(),100);
+        const auto lastFrame=reader.read();
+        QCOMPARE(lastFrame.pixelColor(2,0),QColor(Qt::red));
+        QVERIFY(reader.jumpToImage(0));QCOMPARE(reader.read(),start);
+        QVERIFY(reader.jumpToImage(2));QCOMPARE(reader.read(),lastFrame);
+    }
+    void apngPlayback() {
+        const auto path=dir.filePath("动画.png");
+        QFile file(path);QVERIFY(file.open(QIODevice::WriteOnly));
+        auto bytes=fixtures::apng();
+        QCOMPARE(file.write(bytes),bytes.size());file.close();
+        const auto image=readPhoto(fromPath(path));
+        QCOMPARE(image.format,"APNG");QVERIFY(image.animated);QCOMPARE(image.frames,4);
+        const auto thumb=readPhoto(fromPath(path),true,84);
+        QCOMPARE(thumb.image.size(),QSize(84,52));QVERIFY(!thumb.animated);
+        QCOMPARE(thumb.image.pixelColor(2,2),QColor(26,62,99));
+        QBuffer input(&bytes);QVERIFY(input.open(QIODevice::ReadOnly));
+        QMovie movie(&input,"apng");movie.setCacheMode(QMovie::CacheNone);
+        movie.start();movie.setPaused(true);
+        QCOMPARE(movie.frameCount(),4);QCOMPARE(movie.loopCount(),-1);
+        QVERIFY(movie.jumpToFrame(3));QCOMPARE(movie.currentImage().pixelColor(152,12).alpha(),0);
+        QVERIFY(movie.jumpToFrame(1));QCOMPARE(movie.currentImage().pixelColor(152,12).alpha(),255);
+        movie.setPaused(false);QTRY_COMPARE(movie.currentFrameNumber(),0);movie.stop();
+
+        Window w(dir.filePath("apng.ini"));
+        w.resize(945,660);w.show();w.open({path});QTRY_VERIFY(w.loaded() && w.movie);
+        w.activateWindow();w.surface()->setFocus();QTRY_VERIFY(w.isActiveWindow());
+        QTRY_COMPARE(w.movie->currentFrameNumber(),1);
+        QTest::keyClick(w.surface(),Qt::Key_P);QCOMPARE(w.movie->state(),QMovie::Paused);
+        QCOMPARE(w.frameSlider->value(),1);
+        snapshot(&w,"apng-over");
+        QTest::keyClick(w.surface(),Qt::Key_Period);
+        QCOMPARE(w.movie->currentFrameNumber(),2);QCOMPARE(w.surface()->displayed().pixelColor(12,12),QColor(26,62,99));
+        QTest::keyClick(w.surface(),Qt::Key_Period);
+        QCOMPARE(w.surface()->displayed().pixelColor(152,12).alpha(),0);
+        snapshot(&w,"apng-cleared");
+        QTest::keyClick(w.surface(),Qt::Key_Comma);QCOMPARE(w.frameSlider->value(),2);
+        w.frameSlider->setValue(0);QCOMPARE(w.movie->currentFrameNumber(),0);
+        QTest::keyClick(w.surface(),Qt::Key_P);QTRY_COMPARE(w.movie->currentFrameNumber(),1);
+        w.close();
+
+        // The letters acTL inside a text chunk must not redirect a still PNG.
+        const auto plain=dir.filePath("普通.apng");
+        auto staticImage=QImage(first);
+        staticImage.setText("Description","acTL");
+        QVERIFY(staticImage.save(plain,"png"));
+        auto normal=readPhoto(fromPath(plain));
+        QVERIFY(!normal.animated);QCOMPARE(normal.frames,1);QCOMPARE(normal.format,"PNG");
+        QCOMPARE(normal.image,staticImage);
+    }
+    void apngPosterRecovery() {
+        // Reject invalid control sequences, then read the static PNG on its own.
+        auto malformed=fixtures::apng(true,1,true);
+        QFile file(dir.filePath("错误序号.png"));
+        QVERIFY(file.open(QIODevice::WriteOnly));QCOMPARE(file.write(malformed),malformed.size());file.close();
+        auto fallback=readPhoto(fromPath(file.fileName()));
+        QVERIFY(!fallback.animated);QCOMPARE(fallback.format,"PNG");
+        QCOMPARE(fallback.image.pixelColor(12,12),QColor(Qt::magenta));
+
+        // The first two fdAT chunks are valid. Damage the second animation frame.
+        auto late=fixtures::apng(true,1);
+        const auto third=late.indexOf("fdAT",late.indexOf("fdAT",late.indexOf("fdAT")+4)+4);
+        QVERIFY(third>0);late[third+8]^=1;
+        file.setFileName(dir.filePath("坏帧.png"));
+        QVERIFY(file.open(QIODevice::WriteOnly));QCOMPARE(file.write(late),late.size());file.close();
+        const auto firstFrame=readPhoto(fromPath(file.fileName()));
+        QVERIFY(firstFrame.animated);QCOMPARE(firstFrame.image.pixelColor(12,12),QColor(26,62,99));
+        Window w(dir.filePath("fallback.ini"));
+        w.show();w.open({file.fileName()});QTRY_VERIFY(w.loaded() && !w.movie);
+        QCOMPARE(w.surface()->displayed().pixelColor(12,12),QColor(Qt::magenta));
+        w.close();
+    }
+    void qoiDecoding() {
+        QVERIFY(supported("test.qoi"));QVERIFY(dialogFilter().contains("*.qoi"));
+        auto packed=QByteArray::fromHex("feff010272a1b3ff081b2d5afe040506c205");
+        auto qoi=fixtures::qoi(9,1,packed);
+        // Exercise the actual dispatch path even if Qt also has a system QOI plugin.
+        auto decode=[&](const QByteArray &data) {
+            QFile input(dir.filePath("decode.qoi"));
+            if(!input.open(QIODevice::WriteOnly) || input.write(data)!=data.size()) {
+                QTest::qFail("Cannot write QOI fixture",__FILE__,__LINE__);
+                return QImage{};
+            }
+            input.close();
+            return readPhoto(fromPath(input.fileName()),false).image;
+        };
+        auto image=decode(qoi);
+        QCOMPARE(image.size(),QSize(9,1));
+        QCOMPARE(image.pixelColor(0,0),QColor(255,1,2));
+        QCOMPARE(image.pixelColor(1,0),QColor(0,255,2));
+        QCOMPARE(image.pixelColor(2,0),QColor(4,0,254));
+        QCOMPARE(image.pixelColor(3,0),QColor(8,27,45,90));
+        for(int i=4;i<8;++i)QCOMPARE(image.pixelColor(i,0),QColor(4,5,6,90));
+        QCOMPARE(image.pixelColor(8,0),image.pixelColor(0,0));
+        QCOMPARE(image.colorSpace(),QColorSpace(QColorSpace::SRgb));
+        QCOMPARE(decode(fixtures::qoi(9,1,packed,true)).colorSpace(),QColorSpace(QColorSpace::SRgbLinear));
+        QVERIFY(decode(fixtures::qoi(8,1,packed)).isNull());
+        QVERIFY(decode(fixtures::qoi(1,1,QByteArray::fromHex("fd"))).isNull());
+        QVERIFY(decode(fixtures::qoi(1,1,QByteArray::fromHex("feaa"))).isNull());
+        QVERIFY(decode(fixtures::qoi(0xffffffff,0xffffffff,packed)).isNull());
+        qoi.back()='\0';QVERIFY(decode(qoi).isNull());
+    }
+    void archiveRasters() {
+        const auto folder=dir.filePath("格式");
+        QVERIFY(QDir().mkpath(folder));
+        const auto animated=folder+"/01 海面.apng",qoi=folder+"/02 湖泊.qoi";
+        auto poster=fixtures::apng(true,1),still=fixtures::qoiPanel();
+        QFile firstFile(animated),secondFile(qoi);
+        QVERIFY(firstFile.open(QIODevice::WriteOnly));QCOMPARE(firstFile.write(poster),poster.size());firstFile.close();
+        QVERIFY(secondFile.open(QIODevice::WriteOnly));QCOMPARE(secondFile.write(still),still.size());secondFile.close();
+        auto output=qEnvironmentVariable("ASTRA_VIEW_SHOTS");
+        if(!output.isEmpty()) {
+            QDir().mkpath(output+"/fixtures");
+            QFile::copy(animated,output+"/fixtures/01.apng");QFile::copy(qoi,output+"/fixtures/02.qoi");
+        }
+        auto card=readPhoto(fromPath(qoi));QCOMPARE(card.format,"QOI");QCOMPARE(card.image.size(),QSize(210,130));
+        QCOMPARE(card.image.pixelColor(2,2),QColor("#196e85"));
+        auto thumb=readPhoto(fromPath(qoi),true,84);QCOMPARE(thumb.image.size(),QSize(84,52));
+        auto photo=readPhoto(fromPath(animated));QVERIFY(photo.animated);
+        QCOMPARE(photo.image.pixelColor(12,12),QColor(26,62,99));
+        QCOMPARE(photo.image.pixelColor(350,12).alpha(),0);
+        auto small=readPhoto(fromPath(animated),true,84);QCOMPARE(small.image.pixelColor(70,2).alpha(),0);
+        Conversion options;options.destination=folder;options.format="auto";
+        auto preview=previewOne(fromPath(qoi),options);QCOMPARE(preview.pixels,card.image.size());
+        QVERIFY(preview.filename.endsWith(".png"));QVERIFY(preview.bytes>0);
+        auto result=convertOne(fromPath(qoi),options);QVERIFY2(result.error.isEmpty(),qPrintable(result.error));
+        QCOMPARE(QImage(result.path),card.image);
+        if(codecPath().isEmpty())QSKIP("7-Zip not installed");
+        auto archivePath=dir.filePath("动画和静态图.cbz");
+        QProcess codec;codec.setWorkingDirectory(folder);
+        codec.start(codecPath(),{"a","-tzip",archivePath,"*.apng","*.qoi"});
+        QVERIFY(codec.waitForFinished(10000));QCOMPARE(codec.exitCode(),0);
+        auto comic=scan({archivePath});
+        QCOMPARE(comic.entries.size(),2);sortEntries(comic.entries,Sort::Name,false);
+        auto stored=readPhoto(comic.entries.at(0));
+        QVERIFY(stored.animated);QCOMPARE(stored.compressed,poster);QCOMPARE(stored.image,photo.image);
+        QCOMPARE(readPhoto(comic.entries.at(1)).image,card.image);
+        Window w(dir.filePath("apng-archive.ini"));
+        w.resize(945,660);w.show();w.open({archivePath});QTRY_VERIFY(w.loaded() && w.movie);
+        QCOMPARE(w.movie->loopCount(),0);
+        QTRY_COMPARE(w.movie->state(),QMovie::NotRunning);
+        QCOMPARE(w.movie->currentFrameNumber(),3);
+        w.seekFrame(1);QCOMPARE(w.movie->currentFrameNumber(),1);
+        w.toggleStrip();
+        QTRY_VERIFY(w.thumbs->get(w.entries.first()).width()>1 && w.thumbs->get(w.entries.last()).width()>1);
+        snapshot(&w,"apng-archive");
+        QTest::mouseClick(w.strip,Qt::LeftButton,{},QPoint(w.strip->width()/2+39,w.strip->height()/2));
+        QTRY_VERIFY(w.loaded() && w.fileLabel().endsWith(".qoi") && !w.movie);
+        QCOMPARE(w.surface()->displayed().pixelColor(2,2),QColor("#196e85"));
+        snapshot(&w,"qoi-archive");
+        w.close();
+    }
     void animation() {
         auto path=dir.filePath("two-frames.gif");
         QFile f(path);QVERIFY(f.open(QIODevice::WriteOnly));f.write(gifData());f.close();
@@ -583,6 +794,80 @@ private slots:
         QCOMPARE(w.surface()->displayed(),QImage(first));
         w.closeFile();QVERIFY(!w.loaded());QCOMPARE(w.pageCount(),0);
         w.close();
+    }
+    void conversionControls() {
+        const auto source=dir.filePath("原始.qoi");
+        QFile file(source);QVERIFY(file.open(QIODevice::WriteOnly));
+        const auto bytes=fixtures::qoiPanel();QCOMPARE(file.write(bytes),bytes.size());file.close();
+        const auto entry=fromPath(source);
+        auto destination=dir.filePath("QOI 转换");
+        Converter dialog(nullptr,{entry},0,Effects{},true);
+        dialog.show();QVERIFY(QTest::qWaitForWindowExposed(&dialog));
+        auto sizes=dialog.findChild<QToolButton *>("sizes");
+        auto filter=dialog.findChild<QToolButton *>("resizeSettings");
+        auto encoder=dialog.findChild<QToolButton *>("formatSettings");
+        auto width=dialog.findChild<QSpinBox *>("width");
+        auto height=dialog.findChild<QSpinBox *>("height");
+        auto start=dialog.findChild<QPushButton *>("convertStart");
+        auto folder=dialog.findChild<QLineEdit *>("destination");
+        auto format=dialog.findChild<QComboBox *>("format");
+        auto preview=dialog.findChild<QWidget *>("convertPreview");
+        QVERIFY(sizes && filter && encoder && width && height && start && folder && format && preview);
+        auto choose=[&](QToolButton *button,const QString &text,const QString &shot) {
+            dialog.findChild<QScrollArea *>()->ensureWidgetVisible(button);
+            auto menu=button->menu();
+            QTimer wait;
+            bool clicked=false;
+            connect(&wait,&QTimer::timeout,&dialog,[&]{
+                if(!menu->isVisible())return;
+                wait.stop();
+                for(auto item:menu->actions())if(item->text()==text && item->isEnabled()) {
+                    menu->setActiveAction(item);snapshot(menu,shot);
+                    QSignalSpy invoked(item,&QAction::triggered);
+                    QTest::keyClick(menu,Qt::Key_Return);
+                    clicked=invoked.size()==1;
+                    if(menu->isVisible())menu->close();
+                    return;
+                }
+                menu->close();
+            });
+            wait.start(90);
+            QTest::mouseClick(button,Qt::LeftButton);
+            return clicked;
+        };
+        folder->setText(destination);
+        QVERIFY(choose(sizes,"交换宽高","convert-sizes"));
+        QCOMPARE(width->value(),480);QCOMPARE(height->value(),640);
+        QVERIFY(choose(filter,"Lanczos 插值","convert-filter"));
+        QVERIFY(choose(filter,"轻微 · 15%","convert-sharpness"));
+        QVERIFY(choose(encoder,"高压缩","convert-encoding"));
+        format->setCurrentIndex(format->findData("png"));
+        width->setValue(105);height->setValue(90);
+        QTRY_VERIFY(preview->accessibleDescription().contains("105 × 65"));
+        Conversion settings;settings.destination=destination;settings.size={105,90};
+        settings.resize=Resize::Inside;settings.sampling=2;settings.sharpness=15;
+        settings.encoding.pngCompression=100;
+        const auto expected=previewOne(entry,settings);
+        QVERIFY(expected.error.isEmpty());
+        QTest::mouseClick(start,Qt::LeftButton);
+        QTRY_VERIFY(dialog.findChild<QPushButton *>("showOutput")->isVisible());
+        auto files=QDir(destination).entryList({"*.png"},QDir::Files);
+        QCOMPARE(files.size(),1);
+        auto target=QDir(destination).filePath(files.first());
+        QCOMPARE(QFileInfo(target).size(),expected.bytes);QCOMPARE(QImage(target),expected.image);
+        settings.encoding.pngCompression=0;
+        auto uncompressed=previewOne(entry,settings);
+        QVERIFY(uncompressed.bytes>expected.bytes);QCOMPARE(uncompressed.image,expected.image);
+        format->setCurrentIndex(format->findData("jpg"));
+        QVERIFY(choose(encoder,"渐进式显示","convert-jpeg"));
+        QTest::mouseClick(start,Qt::LeftButton);
+        QTRY_VERIFY(dialog.findChild<QPushButton *>("showOutput")->isVisible());
+        files=QDir(destination).entryList({"*.jpg"},QDir::Files);
+        QCOMPARE(files.size(),1);
+        QFile jpeg(QDir(destination).filePath(files.first()));QVERIFY(jpeg.open(QIODevice::ReadOnly));
+        QVERIFY(jpeg.readAll().contains(QByteArray::fromHex("ffc2")));
+        QFile original(source);QVERIFY(original.open(QIODevice::ReadOnly));QCOMPARE(original.readAll(),bytes);
+        dialog.close();
     }
     void batchDialog() {
         auto source=scan({gallery});
@@ -662,11 +947,18 @@ private slots:
         w.activateWindow();w.surface()->setFocus();
         QTRY_VERIFY(w.isActiveWindow());
         QString aboutTitle,converterTitle;
+        bool guideValid=false;
         QTimer::singleShot(130,&w,[&]{
             auto dlg=qApp->activeModalWidget();if(!dlg)return;
-            aboutTitle=nativeTitle(dlg);dlg->close();
+            if(auto list=dlg->findChild<QTableWidget *>()) {
+                guideValid=list->rowCount()>0;
+                for(int i=0;i<list->rowCount();++i)
+                    guideValid&=!list->item(i,1)->text().isEmpty();
+            }
+            aboutTitle=nativeTitle(dlg);snapshot(dlg,"11-shortcuts");dlg->close();
         });
         QTest::keyClick(w.surface(),Qt::Key_F1);
+        QVERIFY(guideValid);
         QVERIFY2(aboutTitle.contains("关于") && aboutTitle.count("AstraView")<=1,qPrintable(aboutTitle));
         w.activateWindow();w.surface()->setFocus();QTRY_VERIFY(w.isActiveWindow());
         bool conversion=false;

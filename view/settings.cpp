@@ -1,4 +1,7 @@
 #include "window.h"
+#ifdef Q_OS_WIN
+#include "monitor.h"
+#endif
 #include "design.h"
 #include "filmstrip.h"
 #include "panels.h"
@@ -49,6 +52,9 @@ template <typename F>
 void booleanPreferences(Preferences &p,F field) {
     field("remember",p.remember); field("archivePosition",p.archivePosition);field("keepAdjustments",p.keepAdjustments);
     field("preload",p.preload);field("recurse",p.recurse);field("color",p.color);
+#ifdef Q_OS_WIN
+    field("followMonitor",p.followMonitor);
+#endif
     field("autoRotate",p.autoRotate);field("rememberWindow",p.rememberWindow);
     field("cover",p.cover);field("escapeQuit",p.escapeQuit);field("descending",p.descending);
     field("lockTop",p.lockTop);field("lockBottom",p.lockBottom);field("filmstrip",p.strip);
@@ -271,6 +277,12 @@ void Window::options() {
     image.toggle("根据 EXIF 信息自动旋转图片",draft.autoRotate);
     image.toggle("缓存下一张图片",draft.preload);
     image.toggle("将带 ICC 配置文件的图像转换为 sRGB",draft.color);
+#ifdef Q_OS_WIN
+    auto follow=image.toggle("画布跟随当前显示器的 ICC 配置",draft.followMonitor);
+    follow->setObjectName("followMonitor");
+    follow->setToolTip("仅调整画布显示，不改变另存的图片。无可用配置时按 sRGB 显示。"
+                       "\n关闭上方 sRGB 转换可直接从原图色彩空间转换到显示器。");
+#endif
     image.toggle("切换图片时保留图像效果",draft.keepAdjustments);
     image.toggle("拉伸小图 (Z)",draft.canvas.stretch);
     image.toggle("固定缩放比例 (Ctrl+K)",draft.canvas.lockZoom);
@@ -421,7 +433,9 @@ void Window::options() {
         auto a=actions.value(it.key());
         if(a->property("initialKeys").toString()==it.value())settings.remove("keys/"+it.key());
         else settings.setValue("keys/"+it.key(),it.value());
-        a->setShortcuts(QKeySequence::listFromString(it.value(),QKeySequence::PortableText));
+        // listFromString("") can produce one empty shortcut in the F1 guide.
+        a->setShortcuts(it.value().isEmpty()?QList<QKeySequence>{}:
+                        QKeySequence::listFromString(it.value(),QKeySequence::PortableText));
     }
     auto old=prefs; prefs=draft;
     if(old.pinned!=prefs.pinned)setPinned(prefs.pinned);
@@ -430,6 +444,9 @@ void Window::options() {
     if(!prefs.archivePosition || eraseHistory)archiveKeys.clear();
     if(slideTimer.isActive())slideTimer.setInterval(1000*prefs.slideSeconds);
     canvas->setPrefs(prefs.canvas);
+#ifdef Q_OS_WIN
+    monitor->setEnabled(prefs.followMonitor);
+#endif
     if(prefs.color!=old.color || prefs.autoRotate!=old.autoRotate)thumbs->reset(prefs.color,prefs.autoRotate);
     if(current>=0 && old.recurse!=prefs.recurse && !openedPaths.isEmpty())open(openedPaths);
     else if(current>=0 && (old.sort!=prefs.sort || old.descending!=prefs.descending || old.group!=prefs.group || old.artGroup!=prefs.artGroup ||

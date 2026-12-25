@@ -17,6 +17,10 @@ struct Effects {
 };
 
 enum class Resize { Original, Inside, Width, Height, Fill, Stretch, Pad };
+struct Encoding {
+    int pngCompression=-1;
+    bool progressiveJpeg=false, optimizeJpeg=false;
+};
 struct Conversion {
     QString destination, prefix;
     QByteArray format = "png";
@@ -24,6 +28,8 @@ struct Conversion {
     Resize resize = Resize::Original;
     bool enlarge = false;
     int quality = 92;
+    int sampling = 0, sharpness = 0;
+    Encoding encoding;
     Effects effects;
     int rotate = 0;
     bool manageColor = true, autoRotate = true, preserveExif = false;

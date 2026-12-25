@@ -1,4 +1,7 @@
 #include "window.h"
+#ifdef Q_OS_WIN
+#include "monitor.h"
+#endif
 #include "design.h"
 #include "filmstrip.h"
 #include "panels.h"
@@ -373,6 +376,8 @@ bool Window::eventFilter(QObject *object,QEvent *event) {
 #ifdef Q_OS_WIN
 bool Window::nativeEvent(const QByteArray &type,void *message,qintptr *result) {
     auto m=static_cast<MSG *>(message);
+    if(monitor && (m->message==WM_DISPLAYCHANGE || m->message==WM_SETTINGCHANGE))
+        monitor->configurationChanged();
     if(m->message==WM_NCHITTEST && !isMaximized() && !isFullScreen()) {
         RECT area{};
         if(GetWindowRect(m->hwnd,&area)) {

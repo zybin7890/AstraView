@@ -311,6 +311,7 @@ void styleApp() {
     p.setColor(QPalette::Window,QColor("#212121"));
     p.setColor(QPalette::WindowText,light);
     p.setColor(QPalette::Text,light);
+    p.setColor(QPalette::PlaceholderText,QColor("#9da6b0"));
     p.setColor(QPalette::Base,QColor("#121417"));
     p.setColor(QPalette::AlternateBase,QColor("#21252a"));
     p.setColor(QPalette::ToolTipBase,QColor("#30343b"));

@@ -8,6 +8,15 @@ set_target_properties(AstraImageFormats PROPERTIES
     LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/imageformats"
     RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/imageformats")
 install(TARGETS AstraImageFormats DESTINATION bin/imageformats)
+add_subdirectory(exr)
+if(TARGET AstraExr)
+    add_dependencies(AstraImageFormats AstraExr)
+endif()
+set(ASTRA_PHOTO_PREFIX "" CACHE PATH "Static libjxl and OpenJPEG prefix")
+if(ASTRA_PHOTO_PREFIX)
+    add_subdirectory(pro)
+    add_dependencies(AstraImageFormats AstraPhotoFormats)
+endif()
 
 # Explicit MinGW static prefix. The default build remains WIC-only.
 set(ASTRA_AVIF_PREFIX "" CACHE PATH "Static libavif and dav1d prefix")

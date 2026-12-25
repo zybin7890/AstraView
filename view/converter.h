@@ -2,6 +2,8 @@
 #include "operations.h"
 #include <QDialog>
 #include <QTimer>
+class QActionGroup;
+class QToolButton;
 class QButtonGroup;
 class QCheckBox;
 class QComboBox;
@@ -26,6 +28,9 @@ private:
     bool color = true, running = false;
     QTreeWidget *list;
     QComboBox *format, *resizeMode, *threads;
+    QToolButton *resizeSettings,*sizes,*formatSettings;
+    QActionGroup *sampling,*sharpness,*compression;
+    QAction *progressive,*optimize;
     QButtonGroup *rotation;
     QSpinBox *quality, *widthField, *heightField;
     QCheckBox *enlarge, *adjust, *preserveExif;

@@ -1,5 +1,6 @@
 #pragma once
 #include <QImage>
+#include <QColorSpace>
 #include <QTimer>
 #include <QVariantAnimation>
 #include <QWidget>
@@ -30,6 +31,8 @@ public:
     void setAnimationFrame(const QImage &);
     void setMode(Mode mode);
     void setPrefs(ViewPrefs);
+    void setMonitorSpace(const QColorSpace &);
+    void setHdrPages(const QList<bool> &pages) { hdrPages=pages; }
     void fail(const QString &error);
     void setSpinner(bool);
     void setCropping(bool);
@@ -68,6 +71,13 @@ protected:
     bool event(QEvent *) override;
 private:
     QList<QImage> images;
+    // Display copies never become the input to export, crop, clipboard or editing.
+    QList<QImage> paintImages;
+    QList<bool> hdrPages;
+    QColorSpace monitorSpace;
+    quint64 colorRevision=0;
+    bool colorBusy=false, colorPending=false;
+    void prepareDisplay(bool animation=false);
     QList<QRectF> pages;
     QList<QImage> scaled;
     QImage backdrop;

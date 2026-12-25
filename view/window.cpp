@@ -1,8 +1,12 @@
 #include "window.h"
+#ifdef Q_OS_WIN
+#include "monitor.h"
+#endif
 #include "converter.h"
 #include "design.h"
 #include "filmstrip.h"
 #include "panels.h"
+#include "rasters.h"
 #include <QAction>
 #include <QApplication>
 #include <QBuffer>
@@ -22,6 +26,7 @@
 #include <QMessageBox>
 #include <QMimeData>
 #include <QMovie>
+#include <QPointer>
 #include <QPushButton>
 #include <QRandomGenerator>
 #include <QScreen>
@@ -76,6 +81,11 @@ Window::Window(const QString &config,QWidget *parent)
     setCentralWidget(sheet);
     canvas=new Canvas(sheet);
     canvas->setPrefs(prefs.canvas);
+#ifdef Q_OS_WIN
+    monitor=new MonitorProfile(this);
+    connect(monitor,&MonitorProfile::targetChanged,canvas,&Canvas::setMonitorSpace);
+    monitor->setEnabled(prefs.followMonitor);
+#endif
     panel=new Panel(sheet);panel->hide();
     exif=new InfoOverlay(sheet);exif->hide();
     connect(exif,&InfoOverlay::dismiss,this,&Window::toggleInfo);
@@ -401,6 +411,11 @@ void Window::install(const QList<Photo> &pages,std::optional<double> offset) {
         return;
     }
     for(const auto &page:pages) originals.append(page.image);
+#ifdef ASTRA_VIEW_HDR
+    QList<bool> hdrPages;
+    for(const auto &page:pages)hdrPages.append(!page.hdrSource.isNull());
+    canvas->setHdrPages(hdrPages);
+#endif
     shownCount=pairMode(prefs.mode)?int(pages.size()):1;
     strip->select(current,shownCount);
     canvas->setContinuations(current>0,current+1<entries.size());
@@ -422,7 +437,7 @@ void Window::changeEffects(const Effects &value,bool debounce) {
     if(movie && movie->state()==QMovie::Running) {
         movie->setPaused(true);
         pausedForEditing=true;
-        if(photo.format!="AVIF")originals[0]=movie->currentImage();
+        if(photo.format!="AVIF" && photo.format!="APNG" && photo.format!="JXL")originals[0]=movie->currentImage();
         updateMovieState();
     }
     stop(effectToken);
@@ -563,11 +578,12 @@ void Window::startMovie() {
     stopMovie();
     playFrame->show();
     frameSlider->setAccessibleName("动画帧");frameSlider->setTracking(true);
-    if(photo.compressed.isEmpty())movie=new QMovie(entries[current].path,QByteArray{},this);
+    const auto movieFormat=photo.format=="APNG"?QByteArray("apng"):QByteArray{};
+    if(photo.compressed.isEmpty())movie=new QMovie(entries[current].path,movieFormat,this);
     else {
         movieBuffer=new QBuffer(this);
         movieBuffer->setData(photo.compressed); movieBuffer->open(QIODevice::ReadOnly);
-        movie=new QMovie(movieBuffer,QByteArray{},this);
+        movie=new QMovie(movieBuffer,movieFormat,this);
     }
 #ifdef ASTRA_VIEW_HDR
     if(!photo.hdrSource.isNull()) {
@@ -585,7 +601,7 @@ void Window::startMovie() {
     connect(movie,&QMovie::frameChanged,this,[this](int frame){
         if(!movie || frame<0 || effects.active())return;
         auto image=movie->currentImage();
-        if(photo.format=="AVIF") {
+        if(photo.format=="AVIF" || photo.format=="APNG" || photo.format=="JXL") {
 #ifdef ASTRA_VIEW_HDR
             if(!photo.hdrSource.isNull()) {
                 auto raw=movie->device()->property("astraHdrFrame").value<QImage>();
@@ -603,6 +619,23 @@ void Window::startMovie() {
         frameText->setText(QString("%1 / %2").arg(frame+1).arg(photo.frames));
     });
     connect(movie,&QMovie::stateChanged,this,&Window::updateMovieState);
+    if(photo.format=="APNG") {
+        // A bad late fdAT must not leave a partially composited frame onscreen.
+        connect(movie,&QMovie::error,this,[this,owner=QPointer<QMovie>(movie)]{
+            if(!owner || owner!=movie || !loaded())return;
+            auto poster=pngPoster(movie->device());
+            stopMovie();
+            if(!poster.isNull()) {
+                if(prefs.color && poster.colorSpace().isValid() && poster.colorSpace()!=QColorSpace::SRgb)
+                    poster.convertToColorSpace(QColorSpace::SRgb);
+                photo.image=std::move(poster);
+            }
+            photo.animated=false;photo.frames=1;photo.format="PNG";photo.compressed.clear();
+            originals[0]=photo.image;
+            if(effects.active())render();else canvas->setAnimationFrame(photo.image);
+            updateDetails();refreshBars();rearrange();notice("动画数据损坏，已切换到静态图片。");
+        },Qt::QueuedConnection);
+    }
     {
         QSignalBlocker guard(frameSlider);
         frameSlider->setRange(0,qMax(1,photo.frames-1));

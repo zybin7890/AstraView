@@ -16,6 +16,25 @@ namespace view {
 namespace {
 constexpr double minRatio=.0001, maxRatio=64.;
 QPointF center(const QSize &s) { return {s.width()*.5,s.height()*.5}; }
+
+QList<QImage> displayCopies(QList<QImage> frames,const QList<bool> &hdr,const QColorSpace &target) {
+    for(int i=0;i<frames.size();++i) {
+        auto &image=frames[i];
+        if(hdr.value(i) || image.isNull())continue;
+        auto source=image.colorSpace();
+        if(!source.isValid())source=QColorSpace::SRgb;
+        if(source==target)continue;
+        QImage converted;
+        if(image.colorSpace().isValid())
+            converted=image.convertedToColorSpace(target);
+        else {
+            converted=image.colorTransformed(source.transformationToColorSpace(target));
+            converted.setColorSpace(target);
+        }
+        if(!converted.isNull())image=std::move(converted);
+    }
+    return frames;
+}
 }
 Canvas::Canvas(QWidget *parent) : QWidget(parent) {
     setObjectName("canvas");
@@ -53,11 +72,58 @@ Canvas::Canvas(QWidget *parent) : QWidget(parent) {
     connect(&easing,&QVariantAnimation::finished,this,[this]{invalidate();});
 }
 
+void Canvas::setMonitorSpace(const QColorSpace &space) {
+    if(space==monitorSpace)return;
+    monitorSpace=space;
+    prepareDisplay();
+    updateBackground();
+    invalidate();
+}
+
+void Canvas::prepareDisplay(bool animation) {
+    const auto version=++colorRevision;
+    colorPending=false;
+    paintImages=images;
+#if QT_VERSION >= QT_VERSION_CHECK(6,8,0)
+    if(!monitorSpace.isValidTarget() || images.isEmpty())return;
+#else
+    if(!monitorSpace.isValid() || images.isEmpty())return;
+#endif
+    qsizetype bytes=0;
+    for(int i=0;i<images.size();++i) {
+        const auto &frame=images.at(i);
+        auto source=frame.colorSpace();
+        if(!source.isValid())source=QColorSpace::SRgb;
+        if(!hdrPages.value(i) && source!=monitorSpace)bytes+=frame.sizeInBytes();
+    }
+    if(!bytes)return;
+    if(animation || bytes<=8*1024*1024) {
+        paintImages=displayCopies(images,hdrPages,monitorSpace);
+        return;
+    }
+    // Keep at most one large conversion in flight. Coalesce navigation and
+    // profile changes, and discard the result if the input has since changed.
+    if(colorBusy) {colorPending=true;return;}
+    colorBusy=true;
+    auto watcher=new QFutureWatcher<QList<QImage>>(this);
+    connect(watcher,&QFutureWatcherBase::finished,this,[this,watcher,version]{
+        colorBusy=false;
+        watcher->deleteLater();
+        if(colorPending) {prepareDisplay();return;}
+        if(colorRevision!=version)return;
+        paintImages=watcher->result();
+        updateBackground();
+        invalidate();
+    });
+    watcher->setFuture(QtConcurrent::run(displayCopies,images,hdrPages,monitorSpace));
+}
+
 void Canvas::setFrames(QList<QImage> frames, Mode mode, bool preserve, std::optional<double> offset) {
     easing.stop();
     setCropping(false);
     error.clear();
     images=std::move(frames);
+    prepareDisplay();
     view=mode;
     layoutPages();
     alignImage(preserve,offset);
@@ -70,6 +136,7 @@ void Canvas::setAnimationFrame(const QImage &frame) {
         setFrames({frame},view,true);
     else {
         images[0]=frame;
+        prepareDisplay(true);
         scaled.clear();
         ++revision;
         refine.stop();
@@ -78,7 +145,12 @@ void Canvas::setAnimationFrame(const QImage &frame) {
 }
 void Canvas::setMode(Mode mode) {
     if (images.isEmpty()) {view=mode; return;}
-    setFrames(images,mode);
+    easing.stop();
+    setCropping(false);
+    view=mode;
+    layoutPages();
+    alignImage(false);
+    invalidate();
 }
 void Canvas::setPrefs(ViewPrefs value) {
     bool needAlign = prefs.stretch!=value.stretch || prefs.comicWidth!=value.comicWidth || prefs.comicGap!=value.comicGap;
@@ -105,7 +177,7 @@ void Canvas::notify(const QString &msg, int timeout) {
 void Canvas::updateBackground() {
     backdrop={};
     if (!images.isEmpty() && prefs.background==Backdrop::Blur)
-        backdrop=images.front().scaled(28,28,Qt::IgnoreAspectRatio,Qt::FastTransformation);
+        backdrop=paintImages.front().scaled(28,28,Qt::IgnoreAspectRatio,Qt::FastTransformation);
 }
 void Canvas::layoutPages() {
     pages.clear(); extent=QSizeF(0,0);
@@ -193,7 +265,7 @@ void Canvas::resample() {
         if (revision==serial) {scaled=watcher->result(); update();}
         watcher->deleteLater();
     });
-    watcher->setFuture(QtConcurrent::run([input=images,sizes,method=int(prefs.sampling),sharpen=prefs.filter==2?prefs.sharpness:0]() {
+    watcher->setFuture(QtConcurrent::run([input=paintImages,sizes,method=int(prefs.sampling),sharpen=prefs.filter==2?prefs.sharpness:0]() {
         QList<QImage> result;
         for(int i=0;i<sizes.size();++i)
             result.append(sizes[i].isEmpty()?QImage{}:resamplePhoto(input[i],sizes[i],method,sharpen));
@@ -315,7 +387,7 @@ void Canvas::paintMap(QPainter &p) {
     auto ratio=navigator.width()/extent.width();
     p.setRenderHint(QPainter::SmoothPixmapTransform,false);
     for(int i=0;i<pages.size();++i)
-        p.drawImage(QRectF(navigator.topLeft()+pages[i].topLeft()*ratio,pages[i].size()*ratio),images[i]);
+        p.drawImage(QRectF(navigator.topLeft()+pages[i].topLeft()*ratio,pages[i].size()*ratio),paintImages[i]);
     const auto area=QRectF(navigator.topLeft()-origin*ratio/scale, QSizeF(size())*ratio/scale).intersected(navigator);
     QPainterPath clip; clip.addRect(navigator); clip.addRect(area);
     p.fillPath(clip,QColor(0,0,0,125));
@@ -341,7 +413,7 @@ void Canvas::paintEvent(QPaintEvent *) {
     }
     p.setRenderHint(QPainter::Antialiasing);
     for(int i=0;i<pages.size();++i) {
-        const auto &img=(i<scaled.size() && !scaled[i].isNull())?scaled[i]:images.at(i);
+        const auto &img=(i<scaled.size() && !scaled[i].isNull())?scaled[i]:paintImages.at(i);
         QRectF box(origin+pages[i].topLeft()*scale,pages[i].size()*scale);
         if(!box.intersects(rect())) continue;
         if (img.hasAlphaChannel() && prefs.alpha!=Alpha::None) {

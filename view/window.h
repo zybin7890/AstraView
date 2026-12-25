@@ -19,6 +19,7 @@ class QSlider;
 class QToolButton;
 
 namespace view {
+class MonitorProfile;
 class Thumbnails;
 class Filmstrip;
 class Panel;
@@ -29,6 +30,7 @@ struct Preferences {
     Sort sort=Sort::Name;
     Mode mode=Mode::Fit;
     bool descending=false, cover=true, recurse=false, color=true, preload=true;
+    bool followMonitor=false;
     bool archivePosition=true, keepAdjustments=false, remember=true, escapeQuit=true;
     bool confirmDelete=true, snap=true, singleInstance=false, pinned=false;
     bool menuEdit=true, menuGroup=true, menuBookmark=true, menuNav=true, menuSlideshow=true;
@@ -94,6 +96,9 @@ private:
     QBuffer *movieBuffer=nullptr;
     Thumbnails *thumbs=nullptr;
     Canvas *canvas=nullptr;
+#ifdef Q_OS_WIN
+    MonitorProfile *monitor=nullptr;
+#endif
     Filmstrip *strip=nullptr;
     Panel *panel=nullptr;
     InfoOverlay *exif=nullptr;

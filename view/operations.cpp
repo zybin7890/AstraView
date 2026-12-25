@@ -76,6 +76,7 @@ QImage convolve(const QImage &img,int output,int method,bool horizontal) {
 QImage resamplePhoto(const QImage &input,QSize size,int method,int sharpness) {
     if(input.isNull() || size.isEmpty())return {};
     QImage frame=input;
+    if(method==3)return input.scaled(size,Qt::IgnoreAspectRatio,Qt::FastTransformation);
     if(method==0)frame=input.scaled(size,Qt::IgnoreAspectRatio,Qt::SmoothTransformation);
     else if(size!=input.size()) {
         const auto temporaryWidth=qMin(input.width(),size.width()*3);
@@ -158,12 +159,17 @@ QImage matte(const QImage &input, QSize size) {
     painter.drawImage((size.width()-input.width())/2, (size.height()-input.height())/2, input);
     return result;
 }
-QString encode(QIODevice *device, const QImage &image, const QByteArray &format, int quality) {
+QString encode(QIODevice *device, const QImage &image, const QByteArray &format, int quality,const Encoding &settings={}) {
     if (image.isNull()) return "图像为空或尺寸超出限制。";
     QImage result = image;
     if ((format == "jpg" || format == "jpeg" || format == "bmp") && image.hasAlphaChannel())
         result = matte(image, image.size());
     QImageWriter writer(device, format);
+    if(format=="png" && settings.pngCompression>=0)writer.setCompression(settings.pngCompression);
+    if(format=="jpg" || format=="jpeg") {
+        writer.setOptimizedWrite(settings.optimizeJpeg);
+        writer.setProgressiveScanWrite(settings.progressiveJpeg);
+    }
     if (format != "png" && format != "bmp") writer.setQuality(qBound(1,quality,100));
     if (!writer.write(result)) return writer.errorString();
     return {};
@@ -188,7 +194,7 @@ QImage resizeTo(const QImage &image, const Conversion &o) {
     const qint64 actualW = qMax(1LL,qRound64(x*image.width()));
     const qint64 actualH = qMax(1LL,qRound64(y*image.height()));
     if (!withinLimit(actualW, actualH)) return {};
-    auto scaled = image.scaled(int(actualW), int(actualH), Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+    auto scaled = resamplePhoto(image,QSize(int(actualW),int(actualH)),o.sampling,o.sharpness);
     if (scaled.isNull()) return {};
     if (o.resize == Resize::Fill) {
         const auto cw = qMin(w,scaled.width()), ch = qMin(h,scaled.height());
@@ -240,12 +246,12 @@ QImage prepare(Photo &source,const Conversion &o,const Cancel &cancel) {
 QString encodePrepared(QIODevice *out,const QImage &image,const QByteArray &format,const Conversion &o,const QByteArray &exif) {
     if(o.preserveExif && !exif.isEmpty() && (format=="png" || format=="jpg")) {
         QBuffer temp;temp.open(QIODevice::WriteOnly);
-        auto err=encode(&temp,image,format,o.quality);
+        auto err=encode(&temp,image,format,o.quality,o.encoding);
         if(!err.isEmpty())return err;
         auto data=mergeExif(temp.data(),exif,image.size());
         return out->write(data)==data.size()?QString{}:out->errorString();
     }
-    return encode(out,image,format,o.quality);
+    return encode(out,image,format,o.quality,o.encoding);
 }
 }
 Preview previewOne(const Entry &entry,const Conversion &o,const Cancel &cancel) {

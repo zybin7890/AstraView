@@ -9,7 +9,10 @@
 ```powershell
 $env:Path = "$env:QT_ROOT\bin;$env:Path"
 $env:QT_PLUGIN_PATH = "$env:QT_ROOT\plugins"
-cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release "-DCMAKE_PREFIX_PATH=$env:QT_ROOT" "-DZLIB_ROOT=$env:ZLIB_ROOT" "-DASTRA_AVIF_PREFIX=$env:AVIF_PREFIX" "-DCMAKE_EXE_LINKER_FLAGS_RELEASE=-s" "-DCMAKE_MODULE_LINKER_FLAGS_RELEASE=-s"
+./codecs/pro/build-prefix.ps1 -BuildDir ./photo-build -Prefix $env:PHOTO_PREFIX
+./codecs/exr/build-prefix.ps1 -BuildDir ./exr-build -Prefix $env:EXR_PREFIX
+$env:ASTRA_EXR_7Z = "C:/Program Files/7-Zip/7z.exe"
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release "-DCMAKE_PREFIX_PATH=$env:QT_ROOT" "-DZLIB_ROOT=$env:ZLIB_ROOT" "-DASTRA_AVIF_PREFIX=$env:AVIF_PREFIX" "-DASTRA_PHOTO_PREFIX=$env:PHOTO_PREFIX" "-DASTRA_EXR_PREFIX=$env:EXR_PREFIX" "-DCMAKE_EXE_LINKER_FLAGS_RELEASE=-s" "-DCMAKE_MODULE_LINKER_FLAGS_RELEASE=-s"
 cmake --build build --parallel 4
 ctest --test-dir build --no-tests=error --output-on-failure
 ./packaging/windows.ps1 -Build build -Qt $env:QT_ROOT -Destination dist
@@ -27,6 +30,8 @@ bash packaging/debian.sh
 脚本会编译、运行测试并检查软件包。成品在 dist 目录内。指定 `BUILD_DIR` 可以复用之前的 Ninja 构建目录。系统 GCC 14 使用 `-std=c++2c`。
 
 ## Windows 图像解码器
+
+配置前，给 AVIF_PREFIX、PHOTO_PREFIX 和 EXR_PREFIX 分别指定绝对路径。PHOTO_PREFIX 用于 JPEG XL、JPEG 2000，EXR_PREFIX 用于 [OpenEXR](codecs/exr/README.md)。首次构建使用上方脚本准备各自的静态依赖，已有相同前缀时可以跳过。ASTRA_EXR_7Z 指向实际安装的 7z.exe，用于压缩包内图像读取测试。
 
 `ZLIB_ROOT` 指向带有头文件和静态库的 zlib 1.4 前缀。未设置 `AVIF_PREFIX` 时，可用的 AVIF 格式取决于 WIC。发布配置优先使用独立的 libavif 解码器。前缀中需要 include/avif/avif.h、lib/libavif.a、lib/libdav1d.a。
 

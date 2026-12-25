@@ -17,3 +17,7 @@ AstraView uses the unmodified [7-Zip 26.06](https://www.7-zip.org/download.html)
 ## Images
 
 AstraView uses [zlib](https://zlib.net/) for Photoshop composite images. Windows builds use zlib 1.4 and the Windows Imaging Component. The AVIF plugin is built with [libavif 1.4.2](https://github.com/AOMediaCodec/libavif/tree/v1.4.2) and [dav1d 1.5.5](https://download.videolan.org/pub/videolan/dav1d/1.5.5/). Their BSD notices, libyuv attribution and author credits are in codecs/licenses. The Windows portable copy includes them under licenses/AstraImageFormats. The optional CLIP preview uses the operating system's SQLite library.
+
+The optional Windows photo plugin uses [libjxl 0.13.0](https://github.com/libjxl/libjxl/releases/tag/v0.13.0), Highway, Brotli, skcms and [OpenJPEG 2.5.4](https://github.com/uclouvain/openjpeg/releases/tag/v2.5.4). Their notices are in codecs/pro/licenses and the binary distribution's licenses/AstraPhotoFormats directory. The dependency build script records the exact source revisions and digests.
+
+The Windows EXR plugin uses [OpenEXRCore 3.5.5](https://github.com/AcademySoftwareFoundation/openexr/releases/tag/v3.5.5), Imath, libdeflate, Zstandard and OpenJPH. See codecs/exr/licenses or licenses/AstraExr for their individual copyright, license and patent notices.

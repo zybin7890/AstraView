@@ -1,5 +1,6 @@
 #include "source.h"
 #include "artwork.h"
+#include "rasters.h"
 #include <QBuffer>
 #include <QColorSpace>
 #include <QCoreApplication>
@@ -10,10 +11,13 @@
 #include <QImageWriter>
 #include <QLocale>
 #include <QProcess>
+#include <QtPlugin>
 #include <QRegularExpression>
 #include <QSet>
 #include <QStandardPaths>
 #include <algorithm>
+
+Q_IMPORT_PLUGIN(AstraRasterFormats)
 
 namespace view {
 ArchivePassword::ArchivePassword(const QString &value) : bytes(value.toUtf8()) {
@@ -353,13 +357,36 @@ Photo readPhoto(const Entry &entry, bool manageColor, int thumbSide, const Cance
         }
         return out;
     }
+    // Qt may prefer the system QOI plugin over our static handler. Use our
+    // strict run length and end marker checks consistently for files and CBZ.
+    if(signature.startsWith("qoif")) {
+        std::unique_ptr<QImageIOHandler> reader(qoiReader());
+        reader->setDevice(device);
+        out.format="QOI";
+        if(!reader->read(&out.image)) {
+            out.error="QOI 图片损坏或无法分配图像内存。";return out;
+        }
+        if(thumbSide>0 && qMax(out.image.width(),out.image.height())>thumbSide)
+            out.image=out.image.scaled(thumbSide,thumbSide,Qt::KeepAspectRatio,Qt::SmoothTransformation);
+        normalizeColor(out,manageColor);
+        return out;
+    }
     const QByteArray header = thumbSide > 0 ? QByteArray{} : device->peek(512 * 1024);
     // Archive members are byte streams. Give name-sensitive handlers (RAW, TGA)
     // the same extension hint that a QFile supplies, while keeping sniffing on.
-    const auto hint = QFileInfo(entry.label()).suffix().toLower().toLatin1();
+    auto hint = QFileInfo(entry.label()).suffix().toLower().toLatin1();
+    // Qt's built-in PNG handler takes precedence for the .png suffix. Only
+    // redirect real animation streams, without touching static PNG metadata.
+    if(signature==pngSignature)
+        hint=hasAnimationControl(device)?QByteArray("apng"):QByteArray("png");
     QImageReader reader(device,hint);
     reader.setAutoTransform(autoRotate);
     if (!reader.canRead()) {
+        if(hint=="apng" && !(out.image=pngPoster(device,thumbSide)).isNull()) {
+            out.format="PNG";
+            normalizeColor(out,manageColor);
+            return out;
+        }
         out.error = "无法解码这张图片。请检查文件格式或图像插件。";
         return out;
     }
@@ -391,6 +418,10 @@ Photo readPhoto(const Entry &entry, bool manageColor, int thumbSide, const Cance
     }
     if (cancelled(cancel)) return {};
     out.image = reader.read();
+    if(out.image.isNull() && hint=="apng") {
+        out.image=pngPoster(device,thumbSide);
+        out.format="PNG";out.animated=false;out.frames=1;out.compressed.clear();
+    }
     if (out.image.isNull()) { out.error = "图片损坏、内存不足或解码器无法处理此文件。"; return out; }
 #ifdef ASTRA_VIEW_HDR
     if(out.format=="AVIF" && hdr::supported(out.image)) {

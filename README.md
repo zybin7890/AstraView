@@ -22,7 +22,9 @@
 
 压缩包内的图片通过内存读取。可以打开 PSD、PSB 保存的合成图和 CLIP 内嵌的画布预览。动画按帧播放，转换为静态图片时采用首帧。
 
-Windows 安装包带静态和动态 AVIF 解码器，HEIC 和相机 RAW 支持取决于系统已有的 WIC 扩展。Debian 使用 Qt 图像插件和 KImageFormats。部分 RAR、CBR 需要另装 7zip-rar。主窗口使用 SDR 显示。
+支持播放 APNG，也能直接查看及转换 QOI。Windows 版内含 AVIF、JPEG XL、JPEG 2000、PCX 和 OpenEXR 解码器，支持播放动态 AVIF 和动态 JPEG XL。EXR 读取平面 RGB 或灰度图像，输出 16 位 SDR。
+
+在 F5 的图像处理页可选择跟随显示器的 ICC 配置。Windows 版的 HEIC 和相机 RAW 支持取决于系统已有的 WIC 扩展。Debian 使用 Qt 图像插件和 KImageFormats。部分 RAR、CBR 需要另装 7zip-rar。主窗口使用 SDR 显示。
 
 Windows 开启 HDR 后，可以在 `Alt+H` 窗口使用 scRGB 原生预览。选「应用到当前图片」可让主窗口与另存为采用当前的 SDR 色调映射。换图时自动恢复默认值。
 
@@ -35,8 +37,10 @@ Windows 11 x64 可选当前用户安装包或便携 ZIP。便携版请完整解�
 Debian 13 amd64 下载 DEB 后，在下载目录运行以下命令。
 
 ```sh
-sudo apt install ./astraview_1.2.0_amd64.deb
+sudo apt install ./astraview_1.3.0_amd64.deb
 ```
+
+开发者可单独构建 [Windows 11 右键菜单扩展](shell/modern/README.md)。该扩展需要签名和额外注册，标准安装程序不会注册这个组件。
 
 ## 许可
 

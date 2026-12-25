@@ -1,5 +1,6 @@
 #include "converter.h"
 #include "design.h"
+#include <QActionGroup>
 #include <QButtonGroup>
 #include <QCheckBox>
 #include <QComboBox>
@@ -29,6 +30,7 @@
 #include <QTreeWidget>
 #include <QUrl>
 #include <QVBoxLayout>
+#include <QWidgetAction>
 #include <QtConcurrentRun>
 
 namespace view {
@@ -36,6 +38,28 @@ namespace {
 QPushButton *button(const QString &text,const QString &id) {
     auto b=new QPushButton(text);b->setObjectName(id);b->setCursor(Qt::PointingHandCursor);
     b->setAutoDefault(false);return b;
+}
+QToolButton *optionButton(Glyph glyph,const QString &name,const QString &tip) {
+    auto control=tool(glyph,name,tip,22);
+    control->setIconSize({16,16});
+    auto menu=new QMenu(control);menu->setObjectName(name+"Menu");
+    control->setMenu(menu);control->setPopupMode(QToolButton::InstantPopup);
+    return control;
+}
+void menuHeading(QMenu *menu,const QString &title) {
+    auto heading=new QWidgetAction(menu);
+    heading->setDefaultWidget(label(title,"color:#a8c8e0;font-size:12px;font-weight:600;padding:5px 10px;"));
+    heading->setEnabled(false);menu->addAction(heading);
+}
+QActionGroup *choices(QMenu *menu,const QString &title,const QList<QPair<QString,int>> &items) {
+    menuHeading(menu,title);
+    auto group=new QActionGroup(menu);
+    for(const auto &[name,value]:items) {
+        auto action=menu->addAction(name);action->setData(value);
+        action->setCheckable(true);group->addAction(action);
+    }
+    group->actions().first()->setChecked(true);
+    return group;
 }
 QSpinBox *pixels(const QString &name,const QString &code,int size) {
     auto field=new Stepper;
@@ -84,7 +108,7 @@ public:
         content=data;offset={};zoom=1;
         const auto filename=details->fontMetrics().elidedText(data.filename,Qt::ElideMiddle,260);
         const auto bytes=data.bytes<0?QString("转换后可见"):displaySize(data.bytes);
-        details->setText(data.error.isEmpty()?QString("像素大小:  %1x%2\n\n文件名\n  %3\n\n文件大小:  %4")
+        details->setText(data.error.isEmpty()?QString("像素大小  %1 × %2\n文件名\n  %3\n文件大小  %4")
                          .arg(data.pixels.width()).arg(data.pixels.height()).arg(filename,bytes):data.error);
         details->setToolTip(data.filename);
         setAccessibleDescription(details->text());update();
@@ -148,10 +172,14 @@ Converter::Converter(QWidget *owner,const QList<Entry> &items,int current,const 
         QPushButton:focus {border:1px solid #58a9e7;}
         QPushButton#convertStart {background:#0077d4;color:white;}
         QPushButton#convertStart:hover {background:#1389eb;}
+        QPushButton#convertStart, QPushButton#closeConverter, QPushButton#showOutput {min-height:30px;padding:4px 11px;}
+        QToolButton {background:transparent;border:none;border-radius:5px;padding:0;}
+        QToolButton:hover, QToolButton:pressed {background:#424242;}
+        QToolButton:focus {border:1px solid #729bc0;}
         QPushButton:disabled {background:#2a2a2a;color:#777;}
     )");
     auto layout=new QHBoxLayout(this);layout->setContentsMargins(0,0,0,0);layout->setSpacing(0);
-    inputs=new QWidget;inputs->setObjectName("sidebar");inputs->setFixedWidth(350);
+    inputs=new QWidget;inputs->setObjectName("sidebar");inputs->setFixedWidth(351);
     auto left=new QVBoxLayout(inputs);left->setContentsMargins(9,7,0,0);left->setSpacing(6);layout->addWidget(inputs);
     auto title=new QHBoxLayout;
     title->addWidget(label("文件列表","font-size:13px;color:white;"));title->addStretch();
@@ -172,7 +200,7 @@ Converter::Converter(QWidget *owner,const QList<Entry> &items,int current,const 
     remove->setIcon(icon(Glyph::Minus));addButton->setIcon(icon(Glyph::Plus));
     remove->setAccessibleName("从列表移除选中项");remove->setToolTip(remove->accessibleName());
     addButton->setAccessibleName("添加图片或压缩包");addButton->setToolTip(addButton->accessibleName());
-    for(auto b:{remove,addButton}){b->setFixedSize(23,23);b->setStyleSheet("padding:0;");}
+    for(auto b:{remove,addButton}){b->setFixedSize(22,22);b->setStyleSheet("padding:0;min-height:22px;");}
     select->addWidget(all);select->addWidget(off);select->addStretch();select->addWidget(remove);select->addWidget(addButton);
     left->addLayout(select);
     left->addWidget(label("转换设置","font-size:13px;color:white;padding:3px 0 4px;"));
@@ -194,20 +222,28 @@ Converter::Converter(QWidget *owner,const QList<Entry> &items,int current,const 
     resizeMode->addItems({"不裁剪","保持原比例","适合宽度","适合高度","居中裁剪","拉伸","添加白色填充"});
     resizeMode->setCurrentIndex(1);
     auto resizeRow=new QHBoxLayout;resizeRow->addWidget(resizeMode,1);
-    auto preset=button("","sizes");preset->setIcon(icon(Glyph::Sliders));preset->setFixedSize(24,24);
-    preset->setToolTip("常用尺寸");preset->setAccessibleName("常用尺寸");preset->setStyleSheet("padding:0;background:transparent;");
-    resizeRow->addWidget(preset);size->addLayout(resizeRow);
+    resizeSettings=optionButton(Glyph::Sliders,"resizeSettings","插值算法和锐化");
+    sampling=choices(resizeSettings->menu(),"插值算法",{
+        {"平滑缩放",0},{"双三次插值",1},{"Lanczos 插值",2},{"最近邻（像素画）",3}});
+    sharpness=choices(resizeSettings->menu(),"锐化强度",{
+        {"不锐化",0},{"轻微 · 15%",15},{"标准 · 30%",30},{"强烈 · 60%",60}});
+    resizeRow->addWidget(resizeSettings);size->addLayout(resizeRow);
     widthField=pixels("宽度","W",640);heightField=pixels("高度","H",480);
     widthField->setObjectName("width");heightField->setObjectName("height");
-    auto sizeFields=new QHBoxLayout;sizeFields->addWidget(widthField,1);sizeFields->addWidget(heightField,1);size->addLayout(sizeFields);
-    connect(preset,&QPushButton::clicked,this,[this,preset]{
-        QMenu popup(this);
-        for(auto s:{QSize(640,480),QSize(1280,720),QSize(1920,1080),QSize(2560,1440),QSize(3840,2160),QSize(1080,1080)}) {
-            auto a=popup.addAction(QString("%1 × %2").arg(s.width()).arg(s.height()));
-            connect(a,&QAction::triggered,this,[this,s]{widthField->setValue(s.width());heightField->setValue(s.height());});
-        }
-        popup.exec(preset->mapToGlobal(QPoint(0,preset->height())));
+    auto sizeFields=new QHBoxLayout;sizeFields->addWidget(widthField,1);sizeFields->addWidget(heightField,1);
+    sizes=optionButton(Glyph::Down,"sizes","常用尺寸和交换宽高");
+    sizeFields->addWidget(sizes);size->addLayout(sizeFields);
+    auto swap=sizes->menu()->addAction("交换宽高");
+    connect(swap,&QAction::triggered,this,[this]{
+        const int oldWidth=widthField->value();
+        widthField->setValue(heightField->value());heightField->setValue(oldWidth);
     });
+    sizes->menu()->addSeparator();
+    for(auto s:{QSize(640,480),QSize(1280,720),QSize(1920,1080),QSize(2560,1440),
+                QSize(3840,2160),QSize(1080,1080),QSize(1080,1920)}) {
+        auto a=sizes->menu()->addAction(QString("%1 × %2").arg(s.width()).arg(s.height()));
+        connect(a,&QAction::triggered,this,[this,s]{widthField->setValue(s.width());heightField->setValue(s.height());});
+    }
     enlarge=new QCheckBox("按指定尺寸放大小图像");size->addWidget(enlarge);
     fields->addSpacing(9);
     auto encoding=group(fields,"格式设置");encoding->setContentsMargins(12,9,12,11);encoding->setSpacing(5);
@@ -215,9 +251,18 @@ Converter::Converter(QWidget *owner,const QList<Entry> &items,int current,const 
     for(auto f:writeFormats())format->addItem(f=="jpg"?"JPEG":f.toUpper(),f);
     quality=new Stepper;quality->setObjectName("quality");quality->setRange(1,100);quality->setValue(80);
     threads=new Combo;threads->addItems({"自动","1","2","3","4"});
+    formatSettings=optionButton(Glyph::Sliders,"formatSettings","PNG 和 JPEG 编码选项");
+    auto formatMenu=formatSettings->menu();
+    compression=choices(formatMenu,"PNG 无损压缩",{
+        {"默认", -1},{"快速",20},{"平衡",60},{"高压缩",100}});
+    menuHeading(formatMenu,"JPEG 编码");
+    progressive=formatMenu->addAction("渐进式显示");progressive->setCheckable(true);
+    optimize=formatMenu->addAction("优化编码表");optimize->setCheckable(true);
     auto option=[&](QString text,QWidget *widget) {
         auto row=new QHBoxLayout;auto l=label(text);l->setFixedWidth(78);widget->setAccessibleName(text);
-        row->addWidget(l);row->addWidget(widget);widget->setFixedWidth(127);row->addStretch();encoding->addLayout(row);
+        row->addWidget(l);row->addWidget(widget);widget->setFixedWidth(121);
+        if(widget==format)row->addWidget(formatSettings);
+        row->addStretch();encoding->addLayout(row);
     };
     option("格式",format);option("品质",quality);option("多核",threads);
     preserveExif=new QCheckBox("复制 EXIF 信息");preserveExif->setChecked(true);
@@ -275,6 +320,8 @@ Converter::Converter(QWidget *owner,const QList<Entry> &items,int current,const 
     connect(list,&QTreeWidget::currentItemChanged,this,&Converter::queuePreview);
     connect(resizeMode,&QComboBox::currentIndexChanged,this,&Converter::updateFields);
     connect(format,&QComboBox::currentIndexChanged,this,&Converter::updateFields);
+    connect(resizeSettings->menu(),&QMenu::triggered,this,&Converter::updateFields);
+    connect(formatMenu,&QMenu::triggered,this,&Converter::queuePreview);
     for(auto n:{widthField,heightField,quality})connect(n,&QSpinBox::valueChanged,this,&Converter::queuePreview);
     for(auto flag:{enlarge,preserveExif,adjust})connect(flag,&QCheckBox::toggled,this,&Converter::queuePreview);
     connect(rotation,&QButtonGroup::idClicked,this,&Converter::queuePreview);
@@ -327,6 +374,8 @@ void Converter::addFiles() {
 void Converter::recount() {
     int n=0;for(int i=0;i<list->topLevelItemCount();++i)if(list->topLevelItem(i)->checkState(0)==Qt::Checked)++n;
     count->setText(QString("已选 %1 / %2").arg(n).arg(entries.size()));start->setEnabled(n>0);
+    count->setVisible(entries.size()>1);
+    for(auto name:{"all","none"})findChild<QPushButton *>(name)->setVisible(entries.size()>1);
     summary->clear();
 }
 void Converter::updateFields() {
@@ -334,7 +383,14 @@ void Converter::updateFields() {
     widthField->setEnabled(resize!=Resize::Original&&resize!=Resize::Height);
     heightField->setEnabled(resize!=Resize::Original&&resize!=Resize::Width);
     enlarge->setEnabled(resize!=Resize::Original);
+    resizeSettings->setEnabled(resize!=Resize::Original);
+    sizes->setEnabled(resize!=Resize::Original);
+    sharpness->setEnabled(sampling->checkedAction()->data().toInt()!=3);
     const auto f=format->currentData().toString();
+    formatSettings->setEnabled(f=="auto" || f=="png" || f=="jpg");
+    compression->setEnabled(f=="auto" || f=="png");
+    progressive->setEnabled(f=="auto" || f=="jpg");
+    optimize->setEnabled(f=="auto" || f=="jpg");
     quality->setEnabled(f!="png"&&f!="bmp");
     preserveExif->setEnabled(f=="auto"||f=="jpg"||f=="png");
     queuePreview();
@@ -345,6 +401,9 @@ Conversion Converter::values() const {
     o.effects=adjust->isChecked()?effects:Effects{};
     o.manageColor=color;
     o.format=format->currentData().toString().toLatin1();o.quality=quality->value();
+    o.sampling=sampling->checkedAction()->data().toInt();
+    o.sharpness=sharpness->isEnabled()?sharpness->checkedAction()->data().toInt():0;
+    o.encoding={compression->checkedAction()->data().toInt(),progressive->isChecked(),optimize->isChecked()};
     o.size={widthField->value(),heightField->value()};o.resize=Resize(resizeMode->currentIndex());
     o.prefix=prefix->text();o.enlarge=enlarge->isChecked();
     const int turns[]={0,-1,1,2,0};o.rotate=turns[qBound(0,rotation->checkedId(),4)];
