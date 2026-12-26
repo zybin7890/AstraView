@@ -20,6 +20,8 @@
 Q_IMPORT_PLUGIN(AstraRasterFormats)
 #ifdef Q_OS_LINUX
 #include "../codecs/dds.h"
+#include "../codecs/raw/nativeraw.h"
+#include <QTransform>
 Q_IMPORT_PLUGIN(AstraBpgPlugin)
 Q_IMPORT_PLUGIN(AstraJxrPlugin)
 #endif
@@ -80,6 +82,12 @@ QString codecPath() {
 #endif
 }
 
+#ifdef Q_OS_LINUX
+static const QStringList cameraFormats{
+    "cr2","cr3","nef","nrw","arw","sr2","srf","dng","orf","raf","rw2",
+    "pef","srw","raw","rwl","3fr","erf","kdc","dcr","mos","mrw","crw"
+};
+#endif
 QStringList imageExtensions() {
     static const QStringList extensions = [] {
         QStringList out;
@@ -90,7 +98,7 @@ QStringList imageExtensions() {
         if (out.contains("heif")) out << "heic";
         if (out.contains("png")) out << "apng";
 #ifdef Q_OS_LINUX
-        out << "dds";
+        out << "dds" << cameraFormats;
 #endif
         out << "psd" << "psb" << "clip";
         out.removeDuplicates();
@@ -406,6 +414,49 @@ Photo readPhoto(const Entry &entry, bool manageColor, int thumbSide, const Cance
     auto hint = QFileInfo(entry.label()).suffix().toLower().toLatin1();
 #ifdef Q_OS_LINUX
     if(signature.startsWith("BPG\xfb"))hint="bpg";
+    // The system Qt RAW plugin applies its own orientation and automatic
+    // brightening. Prefer our camera settings for files and archive members.
+    if(cameraFormats.contains(QString::fromLatin1(hint))) {
+        const auto length=device->size();
+        if(length<=0 || length>(256LL<<20)) {
+            out.error="RAW 图片为空或文件超过 256 MiB。";return out;
+        }
+        auto bytes=entry.inArchive()?stream.data():device->read(length);
+        if(cancelled(cancel))return {};
+        if(bytes.size()!=length) {out.error="读取 RAW 图片失败。";return out;}
+        int orientation=0;
+        QSize size;
+        bool unsupported=false;
+        if(NativeRaw::probe(bytes,size,orientation,&unsupported)) {
+            out.format=QString::fromLatin1(hint).toUpper();
+            QSize target=size;
+            if(thumbSide>0 && qMax(size.width(),size.height())>thumbSide)
+                target=size.scaled(thumbSide,thumbSide,Qt::KeepAspectRatio).expandedTo(QSize(1,1));
+            if(!NativeRaw::read(bytes,size,target,out.image)) {
+                out.error="RAW 图片损坏、内存不足或不支持此压缩方式。";return out;
+            }
+            if(cancelled(cancel))return {};
+            if(autoRotate && orientation) {
+                QTransform transform;
+                if(orientation&QImageIOHandler::TransformationRotate90)transform.rotate(90);
+                transform.scale(orientation&QImageIOHandler::TransformationMirror?-1:1,
+                                orientation&QImageIOHandler::TransformationFlip?-1:1);
+                out.image=out.image.transformed(transform);
+                if(out.image.isNull()) {out.error="无法为旋转后的 RAW 图片分配内存。";return out;}
+            }
+            if(!thumbSide) {
+                out.meta=readExif(header);
+                out.exif=exifPayload(header);
+            }
+            normalizeColor(out,manageColor);
+            return out;
+        }
+        // Only unknown formats may fall through. A damaged strip or rejected
+        // allocation must not be retried by another handler without our limits.
+        if(!unsupported || !device->seek(0)) {
+            out.error="RAW 图片损坏或超出解码限制。";return out;
+        }
+    }
 #endif
     // Qt's built-in PNG handler takes precedence for the .png suffix. Only
     // redirect real animation streams, without touching static PNG metadata.

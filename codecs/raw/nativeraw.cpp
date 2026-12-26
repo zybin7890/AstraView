@@ -2,18 +2,22 @@
 #include "nativeraw.h"
 #include <QBuffer>
 #include <QColorSpace>
-#include <QCoreApplication>
 #include <QImageReader>
+#ifdef Q_OS_WIN
+#include <QCoreApplication>
 #include <QLibrary>
 #include <windows.h>
+#else
+#include <QFile>
+#endif
 #include <libraw/libraw.h>
 #include <algorithm>
 #include <memory>
 
 namespace {
-// Resolve only the replaceable C API. Other image types (including ordinary
-// TIFF) and WIC must remain usable with a missing or incompatible RAW DLL.
 struct Api {
+#ifdef Q_OS_WIN
+    // WIC remains usable with a missing or incompatible optional RAW DLL.
     QLibrary dll{QCoreApplication::applicationDirPath()+"/libraw.dll"};
     bool ready=dll.load();
     template<class T> T symbol(const char *name) {
@@ -22,6 +26,11 @@ struct Api {
         return reinterpret_cast<T>(fn);
     }
 #define RAW_API(name) decltype(&libraw_##name) name=symbol<decltype(&libraw_##name)>("libraw_" #name)
+#else
+    // Linux links the distribution's reentrant libraw_r via its shared ABI.
+    bool ready=true;
+#define RAW_API(name) decltype(&libraw_##name) name=&libraw_##name
+#endif
     RAW_API(versionNumber);
     RAW_API(init);
     RAW_API(close);
@@ -53,11 +62,24 @@ bool valid(QSize s) {
     return !s.isEmpty() && qMax(s.width(),s.height())<=65535 && pixels(s)<=128*MiB;
 }
 qint64 budget() {
+#ifdef Q_OS_WIN
     MEMORYSTATUSEX status{};
     status.dwLength=sizeof(status);
     if(!GlobalMemoryStatusEx(&status))return 512*MiB;
     // Leave room for the window, concurrent loads and other applications.
     return qint64(std::min(status.ullAvailPhys,status.ullAvailPageFile)/2);
+#else
+    QFile info("/proc/meminfo");
+    if(info.open(QIODevice::ReadOnly)) {
+        QByteArray line;
+        while(!(line=info.readLine()).isEmpty()) {
+            if(!line.startsWith("MemAvailable:"))continue;
+            const auto kib=line.simplified().split(' ').value(1).toLongLong();
+            if(kib>=0)return kib*512; // Half the memory available, in bytes.
+        }
+    }
+    return 512*MiB;
+#endif
 }
 bool fits(QSize s,int bytes) {
     const auto limit=QImageReader::allocationLimit();
@@ -65,13 +87,16 @@ bool fits(QSize s,int bytes) {
 }
 
 using Handle=std::unique_ptr<libraw_data_t,decltype(&libraw_close)>;
-Handle openRaw(const QByteArray &file,qint64 available) {
+Handle openRaw(const QByteArray &file,qint64 available,bool *unsupported=nullptr) {
     const auto &a=api();
+    if(unsupported)*unsupported=!a.ready;
     Handle raw(a.ready?a.init(LIBRAW_OPTIONS_NO_DATAERR_CALLBACK):nullptr,a.close);
     if(!raw || available<32*MiB)return {nullptr,a.close};
     raw->rawparams.max_raw_memory_mb=unsigned(qMin<qint64>(available/MiB,1024));
     raw->params.user_flip=0; // Let QImageReader honour the auto-rotate setting.
-    if(a.open_buffer(raw.get(),file.constData(),size_t(file.size())) ||
+    const auto status=a.open_buffer(raw.get(),file.constData(),size_t(file.size()));
+    if(unsupported)*unsupported=status==LIBRAW_FILE_UNSUPPORTED;
+    if(status ||
        !valid({raw->sizes.raw_width,raw->sizes.raw_height}) ||
        !valid({raw->sizes.width,raw->sizes.height}))return {nullptr,a.close};
     return raw;
@@ -130,8 +155,8 @@ QImage copyBitmap(const libraw_processed_image_t &im) {
 }
 }
 
-bool NativeRaw::probe(const QByteArray &file,QSize &size,int &orientation) try {
-    auto raw=openRaw(file,budget());
+bool NativeRaw::probe(const QByteArray &file,QSize &size,int &orientation,bool *unsupported) try {
+    auto raw=openRaw(file,budget(),unsupported);
     if(!raw)return false;
     const int flip=raw->sizes.flip;
     // This also accounts for non-square pixels and Fuji diagonal layouts.
@@ -179,7 +204,8 @@ bool NativeRaw::read(const QByteArray &file,QSize size,QSize target,QImage &out)
     // Some unpackers report truncated input via the callback rather than
     // the return code. Do not present zero-filled strips as camera pixels.
     bool damaged=false;
-    a.set_dataerror_handler(raw.get(),[](void *flag,const char *,INT64) {
+    // The offset parameter changed from int in 0.21 to INT64 in 0.22.
+    a.set_dataerror_handler(raw.get(),[](void *flag,const char *,auto) {
         *static_cast<bool *>(flag)=true;
     },&damaged);
     if(a.unpack(raw.get()) || damaged || a.dcraw_process(raw.get()) || damaged)return false;

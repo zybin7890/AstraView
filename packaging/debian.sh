@@ -16,6 +16,9 @@ done
 pkg-config --atleast-version=1.2 libjxr || {
     echo "The Debian libjxr-dev package (pkg-config libjxr 1.2) is required." >&2; exit 1;
 }
+pkg-config --atleast-version=0.21.4 libraw_r || {
+    echo "The Debian libraw-dev package (pkg-config libraw_r 0.21.4 or newer) is required." >&2; exit 1;
+}
 if ! command -v 7zz >/dev/null && ! command -v 7z >/dev/null; then
     echo "The Debian 7zip package is required by archive tests." >&2
     exit 1
@@ -41,14 +44,14 @@ mkdir -p -- "$build"
 build=$(realpath -- "$build")
 cmake -S "$src" -B "$build" -G Ninja -DASTRA_APPS=view -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON
 nice -n 10 cmake --build "$build" --target AstraView astra_view_test astra_view_prompt_test \
-    astra_view_bpg_test astra_view_linux_test astra_view_jxr_test --parallel 1
+    astra_view_bpg_test astra_view_linux_test astra_view_jxr_test astra_view_raw_test --parallel 1
 if [[ -z ${DISPLAY:-} && -z ${WAYLAND_DISPLAY:-} && -z ${QT_QPA_PLATFORM:-} ]]; then
     export QT_QPA_PLATFORM=offscreen
 fi
 export ASTRA_VIEW_ICON="$src/art/view.png"
 ASTRA_BPG_7Z=$(command -v 7zz || command -v 7z)
 export ASTRA_BPG_7Z
-ctest --test-dir "$build" -R '^view_(workflows|prompts|bpg|linux_rasters|jxr)$' -j1 --no-tests=error --output-on-failure --verbose
+ctest --test-dir "$build" -R '^view_(workflows|prompts|bpg|linux_rasters|jxr|camera_raw)$' -j1 --no-tests=error --output-on-failure --verbose
 
 cd "$staging"
 pkg="$staging/package"
@@ -66,8 +69,8 @@ fi
 mkdir -p "$doc" "$pkg/DEBIAN" debian
 {
     cat "$src/LICENSE"
-    printf '\n\nQt 6, SQLite, zlib, libde265, JPEG XR and 7-Zip are provided by Debian packages.\n'
-    printf '%s\n' 'See /usr/share/doc/libqt6widgets6/copyright, /usr/share/doc/libsqlite3-0/copyright, /usr/share/doc/zlib1g/copyright, /usr/share/doc/libde265-0/copyright, /usr/share/doc/libjxr0t64/copyright and /usr/share/doc/7zip/copyright.'
+    printf '\n\nQt 6, SQLite, zlib, libde265, JPEG XR, LibRaw and 7-Zip are provided by Debian packages.\n'
+    printf '%s\n' 'See /usr/share/doc/libqt6widgets6/copyright, /usr/share/doc/libsqlite3-0/copyright, /usr/share/doc/zlib1g/copyright, /usr/share/doc/libde265-0/copyright, /usr/share/doc/libjxr0t64/copyright, /usr/share/doc/libraw23t64/copyright and /usr/share/doc/7zip/copyright.'
 } > "$doc/copyright"
 gzip -9n < "$src/view/README.md" > "$doc/README.md.gz"
 if [[ -f "$src/THIRD_PARTY.md" ]]; then
@@ -92,10 +95,12 @@ cat > debian/shlibs.local <<'EOF'
 libde265 0 libde265-0 (>= 1.1.3-0+deb13u1)
 libjpegxr 0 libjxr0t64 (>= 1.2~git20170615.f752187)
 libjxrglue 0 libjxr0t64 (>= 1.2~git20170615.f752187)
+libraw_r 23 libraw23t64 (>= 0.21.4-2+deb13u1)
 EOF
 deps=$(dpkg-shlibdeps -O "$exe" | sed -n 's/^shlibs:Depends=//p')
 [[ -n $deps ]] || { echo "Cannot resolve shared library dependencies." >&2; exit 1; }
-[[ $deps == *"libde265-0 (>= 1.1.3-0+deb13u1)"* && $deps == *"libjxr0t64"* ]] ||
+[[ $deps == *"libde265-0 (>= 1.1.3-0+deb13u1)"* && $deps == *"libjxr0t64"* &&
+   $deps == *"libraw23t64 (>= 0.21.4-2+deb13u1)"* ]] ||
     { echo "Missing decoder runtime dependencies." >&2; exit 1; }
 size=$(du -sk "$pkg/usr" | cut -f1)
 version=$("$exe" --version)

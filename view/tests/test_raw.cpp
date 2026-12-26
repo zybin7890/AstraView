@@ -110,30 +110,65 @@ private slots:
     void failuresAndSniffing() {
         QFile f(cards+"/portrait.DNG");QVERIFY(f.open(QIODevice::ReadOnly));
         auto bytes=f.readAll();
+#ifdef Q_OS_LINUX
+        // Linux selects LibRaw in the viewer, before the system's Qt plugins.
+        auto decode=[this](const QByteArray &data,int side=0) {
+            QFile sample(dir.filePath("probe.dng"));
+            if(!sample.open(QIODevice::WriteOnly) || sample.write(data)!=data.size()) {
+                QTest::qFail("Cannot write test card",__FILE__,__LINE__);return QImage{};
+            }
+            sample.close();
+            Entry entry{sample.fileName(),{},data.size(),{},{}};
+            return readPhoto(entry,true,side,{},false).image;
+        };
+        checkCard(decode(bytes),QSize(192,128),0);
+#else
         QBuffer device(&bytes);QVERIFY(device.open(QIODevice::ReadOnly));
         QImageReader r(&device,"dng");
         QCOMPARE(r.size(),QSize(192,128));
         QCOMPARE(r.transformation(),QImageIOHandler::TransformationRotate90);
         r.setAutoTransform(true);checkCard(r.read(),QSize(192,128),90);
-        QVERIFY(QImage::fromData(bytes.left(32),"dng").isNull());
+        auto decode=[](QByteArray data,int side=0) {
+            if(!side)return QImage::fromData(data,"dng");
+            QBuffer damaged(&data);
+            if(!damaged.open(QIODevice::ReadOnly))return QImage{};
+            QImageReader fallback(&damaged,"dng");
+            fallback.setScaledSize(QSize(side,side*2/3));
+            return fallback.read();
+        };
+#endif
+        QVERIFY(decode(bytes.left(32)).isNull());
         // Removing APP0 alone leaves a decodable JPEG. Remove the complete
         // preview, keeping TIFF offsets and the raw strip intact.
         const auto start=bytes.indexOf(QByteArray::fromHex("ffd8ffe0"));
         const auto end=bytes.indexOf(QByteArray::fromHex("ffd9"),start);
         QVERIFY(start>0 && end>start);
         bytes.replace(start,end-start+2,QByteArray(end-start+2,0));
-        QBuffer damaged(&bytes);QVERIFY(damaged.open(QIODevice::ReadOnly));
-        QImageReader fallback(&damaged,"dng");
-        fallback.setScaledSize(QSize(48,32));
-        checkCard(fallback.read(),QSize(48,32),0);
+        checkCard(decode(bytes,48),QSize(48,32),0);
         QFile raw(cards+"/bayer.dng");QVERIFY(raw.open(QIODevice::ReadOnly));
         auto b=raw.readAll();
-        QVERIFY(QImage::fromData(b.left(900),"dng").isNull());
+        QVERIFY(decode(b.left(900)).isNull());
         const int width=b.indexOf(QByteArray::fromHex("0001040001000000c0000000"));
         QVERIFY(width>0);
         b.replace(width+8,4,QByteArray::fromHex("ffff0000"));
-        QVERIFY(QImage::fromData(b,"dng").isNull());
+        QVERIFY(decode(b).isNull());
     }
+#ifdef Q_OS_LINUX
+    void qtFallbackAndLimits() {
+        Entry entry;entry.path=dir.filePath("实际为 PNG.dng");
+        QImage card(31,17,QImage::Format_RGB32);card.fill(QColor(40,90,140));
+        QVERIFY(card.save(entry.path,"PNG"));
+        auto decoded=readPhoto(entry);
+        QVERIFY2(decoded.error.isEmpty(),qPrintable(decoded.error));
+        QCOMPARE(decoded.image.size(),card.size());
+        QCOMPARE(decoded.image.pixelColor(9,8),card.pixelColor(9,8));
+        // A sparse file with a valid image prefix must hit the input limit.
+        QFile tooLarge(entry.path);QVERIFY(tooLarge.open(QIODevice::ReadWrite));
+        QVERIFY(tooLarge.resize((256LL<<20)+1));tooLarge.close();
+        auto rejected=readPhoto(entry);
+        QVERIFY(rejected.image.isNull());QVERIFY(rejected.error.contains("256 MiB"));
+    }
+#endif
     void viewer() {
         Window window(dir.filePath("selftest.ini"));
         window.show();window.open({cards+"/portrait.DNG"});

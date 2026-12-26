@@ -29,3 +29,5 @@ The optional Windows HEIC reader uses a replaceable [libheif 1.23.7](https://pac
 On Debian the JPEG XR reader links the system [jxrlib](https://github.com/4creators/jxrlib) maintained by Debian (Microsoft Corp., BSD-2-Clause). The BPG reader links the system libde265. See /usr/share/doc/libjxr0t64/copyright and /usr/share/doc/libde265-0/copyright for their respective notices and terms.
 
 The Windows camera RAW reader optionally uses a replaceable [LibRaw 0.22.3](https://www.libraw.org/download) DLL under LGPL-2.1-only. Its original source archive, copyright notices, license and offline rebuild instructions are included in licenses/AstraRaw. You may replace this DLL and reverse engineer the application to debug your modifications to it.
+
+On Debian 13 the camera RAW reader dynamically links the thread-safe [LibRaw](https://packages.debian.org/trixie/libraw23t64) library (libraw_r, LibRaw LLC, LGPL 2.1). Debian supplies the replaceable shared library and its license notices in /usr/share/doc/libraw23t64/copyright. You may replace the library and reverse engineer the application to debug those modifications.

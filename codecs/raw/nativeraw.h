@@ -3,6 +3,6 @@
 #include <QImage>
 
 namespace NativeRaw {
-bool probe(const QByteArray &file,QSize &size,int &orientation);
+bool probe(const QByteArray &file,QSize &size,int &orientation,bool *unsupported=nullptr);
 bool read(const QByteArray &file,QSize size,QSize target,QImage &out);
 }

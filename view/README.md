@@ -56,7 +56,8 @@ QOI 图片支持浏览、缩略图、另存为和批量转换。按 Ctrl+T 选�
 - EXR 读取可显示的平面 RGB 或灰度图像，输出 16 位 SDR。暂不支持深度合成和 EXR 原生 HDR 输出。BPG 不应用 EXIF 方向。
 
 - 设置里的“格式关联”列出本机插件声明的读取和导出格式。Windows 发行版内置 HEIC、HEIF、HIF 的 HEVC 静态主图解码器，可查看旋转和镜像照片，支持读取 Exif 和色彩配置。暂不处理实况视频、景深或增益图合成。未带 libheif 的构建可使用本机 WIC。AVIF 可使用构建时集成的 libavif 或系统解码器。Debian 包使用 Qt 图像插件和 KImageFormats。
-- Windows 发行版使用 LibRaw 0.22.3 读取相机 RAW。可以直接打开文件或翻看压缩包里的照片，原图按相机白平衡解码，方向随照片调整。缺少解码库或不识别格式时可尝试本机 WIC。已用自制 DNG 样本验证，具体机型和拍摄模式的支持取决于解码器。
+- Windows 和 Debian 都可查看相机 RAW 文件和压缩包里的照片。原图按相机白平衡解码，缩略图优先使用尺寸合适的相机预览。按 F5，在“图像处理”中可关闭自动旋转。批量转换也能按原始传感器方向导出。
+- Windows 发行版使用 LibRaw 0.22.3，必要时尝试本机 WIC。Debian 13 使用系统 LibRaw 的线程安全动态库，遇到未识别格式时再尝试 Qt 插件。单张 RAW 文件上限为 256 MiB，压缩包内单张上限为 192 MiB。已用自制 DNG 样本验证，具体机型和拍摄模式的支持取决于解码器。
 - Windows 发行版可播放动态 AVIF。按 P 暂停或继续播放，用逗号、句号前后逐帧查看。缩略图显示第一帧。Debian 的格式和动画支持取决于已安装的图像插件。
 - Windows 版使用 Qt 6.8 以上版本并集成 libavif 时，带 PQ 或 HLG 标记的 AVIF 会自动映射为 SDR。按 Alt+H 可预览原图，调节曝光与 SDR 参考白。点“应用到当前图片”后，主窗口与另存为将采用当前设置。切换图片时设置重置。批量转换使用默认设置。
 - 如果当前屏幕已开启 Windows HDR，Alt+H 窗口还提供 scRGB 原生预览。主窗口仍为 SDR。程序不会更改系统显示设置。仅处理主图的 PQ 或 HLG 信号，不合成增益图。其他图片仍可用 Alt+H 查看显示器和图片信息。
@@ -70,4 +71,4 @@ QOI 图片支持浏览、缩略图、另存为和批量转换。按 Ctrl+T 选�
 
 需要 Qt 6 的 Core、Gui、Widgets、Network、Concurrent、PrintSupport，以及 zlib。运行测试另需 Qt Test。Windows 优先链接静态 zlib。APNG 和 QOI 读取模块静态链接到程序中，无需单独安装插件。APNG 帧使用 Qt 的标准 PNG 解码器。CLIP 预览使用系统 SQLite 的内存数据库接口。
 
-在 Debian 13 amd64 上，构建环境需有 CMake、Ninja、GCC、Qt 6 开发包、zlib 开发包、`pkg-config`、`libjxr-dev`（1.2 或更新）和安全更新仓库提供的 `libde265-dev`（1.1.3 或更新）。BPG 解码动态链接系统的 `libde265-0`，需要提供解码资源限制接口。测试与打包另需 dpkg-dev、desktop-file-utils、shared-mime-info、7zip、libsqlite3-0 以及 Qt 的平台和图像插件。在含有 packaging 目录的项目根目录运行 `bash packaging/debian.sh`，通过构建和测试后，软件包及 SHA256 校验文件会写入 dist 目录。安装后的命令为 `astraview`。
+在 Debian 13 amd64 上，构建环境需有 CMake、Ninja、GCC、Qt 6 开发包、zlib 开发包、`pkg-config`、`libjxr-dev`（1.2 或更新）、`libraw-dev`（0.21.4 或更新）和安全更新仓库提供的 `libde265-dev`（1.1.3 或更新）。相机 RAW 动态链接 `libraw23t64` 中的 `libraw_r.so.23`。BPG 解码动态链接系统的 `libde265-0`，需要提供解码资源限制接口。测试与打包另需 dpkg-dev、desktop-file-utils、shared-mime-info、7zip、libsqlite3-0 以及 Qt 的平台和图像插件。在含有 packaging 目录的项目根目录运行 `bash packaging/debian.sh`，通过构建和测试后，软件包及 SHA256 校验文件会写入 dist 目录。安装后的命令为 `astraview`。
