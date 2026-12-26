@@ -6,12 +6,16 @@
 #include <QComboBox>
 #include <QDesktopServices>
 #include <QDir>
+#include <QDropEvent>
 #include <QFileDialog>
+#include <QFileInfo>
 #include <QFormLayout>
 #include <QFutureWatcher>
 #include <QHeaderView>
 #include <QLabel>
 #include <QLineEdit>
+#include <QLocale>
+#include <QMimeData>
 #include <QMessageBox>
 #include <QMenu>
 #include <QMouseEvent>
@@ -24,6 +28,7 @@
 #include <QRadioButton>
 #include <QScreen>
 #include <QScrollArea>
+#include <QShortcut>
 #include <QSignalBlocker>
 #include <QSpinBox>
 #include <QStandardPaths>
@@ -35,6 +40,18 @@
 
 namespace view {
 namespace {
+QString transferSize(qint64 bytes) {
+    return QLocale::c().formattedDataSize(bytes,bytes>=1024*1024?2:1,QLocale::DataSizeTraditionalFormat);
+}
+QStringList droppedFiles(const QMimeData *mime) {
+    QStringList paths;
+    for(const auto &url:mime->urls()) {
+        if(!url.isLocalFile())continue;
+        const auto file=url.toLocalFile();
+        if((supported(file) || archiveFile(file)) && QFileInfo(file).isFile())paths.append(file);
+    }
+    return paths;
+}
 QPushButton *button(const QString &text,const QString &id) {
     auto b=new QPushButton(text);b->setObjectName(id);b->setCursor(Qt::PointingHandCursor);
     b->setAutoDefault(false);return b;
@@ -76,25 +93,48 @@ QVBoxLayout *group(QVBoxLayout *layout,const QString &title) {
 }
 class PreviewCanvas final : public QWidget {
     Preview content;
+    QString source;
     QPixmap pattern;
     QFrame *description;
-    QLabel *details;
+    QLabel *details,*zoomText;
     QCheckBox *fit;
     double zoom=1;
     QPointF offset,down;
     bool dragging=false;
+    double scale() const {
+        if(!fit->isChecked() || content.pixels.isEmpty())return zoom;
+        return qMin(double(width())/content.pixels.width(),double(height())/content.pixels.height());
+    }
+    void place() {
+        auto size=QSizeF(content.pixels)*scale();
+        // Leave part of the image in reach, even after resizing the dialog.
+        const auto bound=[](double value,int viewport,double extent) {
+            const double limit=(viewport+extent)*.5-qMin(32.,extent);
+            return qBound(-limit,value,limit);
+        };
+        if(!content.image.isNull()) {
+            offset={bound(offset.x(),width(),size.width()),bound(offset.y(),height(),size.height())};
+        }
+        const int percent=qRound(scale()*100);
+        zoomText->setText(percent==100 || content.image.isNull()?QString():QString("%1%").arg(percent));
+        update();
+    }
 public:
     explicit PreviewCanvas(QWidget *parent = nullptr) : QWidget(parent),pattern(12,12) {
         setObjectName("convertPreview");setAccessibleName("转换预览");
         setSizePolicy(QSizePolicy::Expanding,QSizePolicy::Expanding);setMinimumSize(200,145);
-        pattern.fill(QColor("#363636"));
-        QPainter p(&pattern);p.fillRect(0,0,6,6,QColor("#303030"));p.fillRect(6,6,6,6,QColor("#303030"));
+        pattern.fill(QColor("#393939"));
+        QPainter p(&pattern);p.fillRect(0,0,6,6,QColor("#313131"));p.fillRect(6,6,6,6,QColor("#313131"));
         description=new QFrame(this);description->setObjectName("previewDetails");
         description->setStyleSheet("#previewDetails{border:1px solid #676767; background:rgba(42,42,42,239); border-radius:12px;}");
         auto l=new QVBoxLayout(description);l->setContentsMargins(8,8,8,9);l->setSpacing(6);
-        l->addWidget(label("预览","font-size:12px;font-weight:600;"));
+        auto heading=new QHBoxLayout;
+        heading->addWidget(label("预览","font-size:12px;font-weight:600;"));heading->addStretch();
+        zoomText=label("","font-size:12px;color:#c5c5c5;");zoomText->setObjectName("previewZoom");
+        heading->addWidget(zoomText);l->addLayout(heading);
         auto line=divider(true);line->setStyleSheet("background:#888888");l->addWidget(line);
         details=label("正在生成预览…","font-size:12px;color:#fff;");
+        details->setTextFormat(Qt::RichText);
         details->setAlignment(Qt::AlignTop|Qt::AlignLeft);
         details->setTextInteractionFlags(Qt::TextSelectableByMouse);
         details->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Expanding);
@@ -102,48 +142,54 @@ public:
         auto bottom=divider(true);bottom->setStyleSheet("background:#888888");l->addWidget(bottom);
         auto row=new QHBoxLayout;row->addStretch();fit=new QCheckBox("适合窗口大小");
         fit->setObjectName("previewFit");fit->setCursor(Qt::PointingHandCursor);row->addWidget(fit);l->addLayout(row);
-        connect(fit,&QCheckBox::toggled,this,[this]{offset={};zoom=1;update();});
+        connect(fit,&QCheckBox::toggled,this,[this]{offset={};zoom=1;place();});
     }
-    void populate(const Preview &data) {
-        content=data;offset={};zoom=1;
+    void populate(const Preview &data,const QString &key={}) {
+        if(source!=key || data.pixels!=content.pixels) {offset={};zoom=1;}
+        source=key;content=data;
         const auto filename=details->fontMetrics().elidedText(data.filename,Qt::ElideMiddle,260);
-        const auto bytes=data.bytes<0?QString("转换后可见"):displaySize(data.bytes);
-        details->setText(data.error.isEmpty()?QString("像素大小  %1 × %2\n文件名\n  %3\n文件大小  %4")
-                         .arg(data.pixels.width()).arg(data.pixels.height()).arg(filename,bytes):data.error);
+        const auto bytes=data.bytes<0?QString("转换后可见"):transferSize(data.bytes);
+        const auto text=data.error.isEmpty()?QString("像素大小  %1 × %2\n文件名\n  %3\n文件大小  %4")
+                         .arg(data.pixels.width()).arg(data.pixels.height()).arg(filename,bytes):data.error;
+        details->setText("<div style='line-height:20px;white-space:pre-wrap'>"+text.toHtmlEscaped().replace("\n","<br>")+"</div>");
         details->setToolTip(data.filename);
-        setAccessibleDescription(details->text());update();
+        setAccessibleDescription(text);place();
     }
     void paintEvent(QPaintEvent *) override {
         QPainter p(this);p.drawTiledPixmap(rect(),pattern);
         if(content.image.isNull())return;
         p.setRenderHint(QPainter::SmoothPixmapTransform);
-        QSizeF output=content.pixels;
-        if(fit->isChecked())output.scale(size(),Qt::KeepAspectRatio);
-        output*=zoom;
+        QSizeF output=QSizeF(content.pixels)*scale();
         QRectF area(QPointF(0,0),output);area.moveCenter(QPointF(width()/2.,height()/2.)+offset);
         p.drawImage(area,content.image);
     }
     void resizeEvent(QResizeEvent *) override {
-        int w=qMin(298,width()-12);description->setGeometry(width()-w-6,6,w,qMin(198,height()-12));
-        description->setVisible(height()>190&&width()>315);
+        int w=qMin(298,width()-16);description->setGeometry(width()-w-8,6,w,qMin(198,height()-12));
+        description->setVisible(height()>190&&width()>315);place();
     }
     void mousePressEvent(QMouseEvent *e) override {
-        if(e->button()==Qt::LeftButton){dragging=true;down=e->position();setCursor(Qt::ClosedHandCursor);}
+        if(e->button()==Qt::LeftButton && !content.image.isNull()){dragging=true;down=e->position();setCursor(Qt::ClosedHandCursor);}
     }
     void mouseMoveEvent(QMouseEvent *e) override {
-        if(dragging){offset+=e->position()-down;down=e->position();update();}
+        if(dragging){offset+=e->position()-down;down=e->position();place();}
     }
     void mouseReleaseEvent(QMouseEvent *) override {dragging=false;unsetCursor();}
-    void mouseDoubleClickEvent(QMouseEvent *) override {fit->toggle();}
+    void mouseDoubleClickEvent(QMouseEvent *e) override {
+        if(e->button()==Qt::LeftButton)fit->toggle();
+    }
     void wheelEvent(QWheelEvent *e) override {
-        const auto target=qBound(.05,zoom*std::pow(1.15,e->angleDelta().y()/120.),12.);
+        if(content.image.isNull() || !e->angleDelta().y()) {e->ignore();return;}
+        const auto before=scale();
+        const auto target=qBound(.001,before*std::pow(1.15,e->angleDelta().y()/120.),32.);
         auto point=e->position()-QPointF(width()/2.,height()/2.);
-        offset=point-(point-offset)*(target/zoom);zoom=target;update();e->accept();
+        QSignalBlocker guard(fit);fit->setChecked(false);
+        offset=point-(point-offset)*(target/before);zoom=target;place();e->accept();
     }
 };
 Converter::Converter(QWidget *owner,const QList<Entry> &items,int current,const Effects &value,bool manage)
     :QDialog(owner),effects(value),color(manage) {
     setObjectName("converter");setWindowTitle("图片转换");
+    setAcceptDrops(true);
     setWindowFlags(Qt::Dialog|Qt::WindowTitleHint|Qt::WindowMinMaxButtonsHint|Qt::WindowCloseButtonHint);
     setMinimumSize(685,445);
     resize(QSize(1488,865).boundedTo(screen()->availableGeometry().size()-QSize(18,65)));
@@ -157,7 +203,7 @@ Converter::Converter(QWidget *owner,const QList<Entry> &items,int current,const 
         QTreeWidget {background:#1a1a1a; color:#eee;border:1px solid #555;border-radius:6px; font-size:12px;outline:none;}
         QTreeWidget::item {height:20px;padding:0 3px;}
         QTreeWidget::item:selected {background:#333;color:white;}
-        QHeaderView::section {background:#212121;border:0;border-bottom:1px solid #444;border-right:1px solid #444;color:#ccc;padding:3px;font-size:12px;}
+        QHeaderView::section {background:#212121;border:0;border-bottom:1px solid #444;border-right:1px solid #444;color:#ccc;padding:1px 3px;font-size:12px;}
         QLineEdit,QSpinBox,QComboBox {background:#353535;border:1px solid #3c3c3c;border-radius:6px;padding:3px 7px;min-height:18px;font-size:12px;color:white;}
         QLineEdit:focus,QSpinBox:focus,QComboBox:focus {border-color:#278fe7;}
         QSpinBox:disabled,QComboBox:disabled {color:#888;}
@@ -184,23 +230,23 @@ Converter::Converter(QWidget *owner,const QList<Entry> &items,int current,const 
     auto title=new QHBoxLayout;
     title->addWidget(label("文件列表","font-size:13px;color:white;"));title->addStretch();
     count=label("","font-size:12px;color:#bcbcbc;");title->addWidget(count);title->addSpacing(12);left->addLayout(title);
-    auto listRow=new QHBoxLayout;listRow->setContentsMargins(0,0,8,0);
+    auto listRow=new QHBoxLayout;listRow->setContentsMargins(0,3,8,0);
     list=new QTreeWidget;list->setObjectName("files");
     list->setHeaderLabels({"文件","尺寸"});list->setRootIsDecorated(false);list->setUniformRowHeights(true);
     list->setMinimumHeight(95);list->setMaximumHeight(200);list->setSizePolicy(QSizePolicy::Preferred,QSizePolicy::Expanding);
     list->setSelectionMode(QAbstractItemView::ExtendedSelection);
     list->header()->setStretchLastSection(false);
-    list->header()->setSectionResizeMode(0,QHeaderView::Stretch);list->setColumnWidth(1,95);
+    list->header()->setSectionResizeMode(0,QHeaderView::Stretch);list->setColumnWidth(1,112);
     list->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);list->setTextElideMode(Qt::ElideMiddle);
-    list->setAccessibleName("勾选要转换的图片");
+    list->setAccessibleName("勾选要转换的图片");list->setToolTip("可将图片或压缩包拖到窗口中。按 Delete 从列表移除选中项。");
     listRow->addWidget(list);left->addLayout(listRow,3);
-    auto select=new QHBoxLayout;select->setContentsMargins(0,0,8,4);select->setSpacing(5);
+    auto select=new QHBoxLayout;select->setContentsMargins(0,0,8,3);select->setSpacing(5);
     auto all=button("全选","all");auto off=button("全不选","none");
     auto remove=button("","remove");auto addButton=button("","browse");
     remove->setIcon(icon(Glyph::Minus));addButton->setIcon(icon(Glyph::Plus));
     remove->setAccessibleName("从列表移除选中项");remove->setToolTip(remove->accessibleName());
     addButton->setAccessibleName("添加图片或压缩包");addButton->setToolTip(addButton->accessibleName());
-    for(auto b:{remove,addButton}){b->setFixedSize(22,22);b->setStyleSheet("padding:0;min-height:22px;");}
+    for(auto b:{remove,addButton}){b->setFixedSize(21,21);b->setIconSize({17,17});b->setStyleSheet("padding:0;min-height:21px;");}
     select->addWidget(all);select->addWidget(off);select->addStretch();select->addWidget(remove);select->addWidget(addButton);
     left->addLayout(select);
     left->addWidget(label("转换设置","font-size:13px;color:white;padding:3px 0 4px;"));
@@ -217,11 +263,11 @@ Converter::Converter(QWidget *owner,const QList<Entry> &items,int current,const 
         rotation->addButton(radio,i);radio->setChecked(i==4);
     }
     fields->addSpacing(9);
-    auto size=group(fields,"裁剪");size->setContentsMargins(12,12,12,12);size->setSpacing(7);
+    auto size=group(fields,"裁剪");size->setContentsMargins(12,16,10,16);size->setSpacing(9);
     resizeMode=new Combo;resizeMode->setObjectName("resizeMode");
     resizeMode->addItems({"不裁剪","保持原比例","适合宽度","适合高度","居中裁剪","拉伸","添加白色填充"});
     resizeMode->setCurrentIndex(1);
-    auto resizeRow=new QHBoxLayout;resizeRow->addWidget(resizeMode,1);
+    auto resizeRow=new QHBoxLayout;resizeRow->setSpacing(3);resizeRow->addWidget(resizeMode,1);
     resizeSettings=optionButton(Glyph::Sliders,"resizeSettings","插值算法和锐化");
     sampling=choices(resizeSettings->menu(),"插值算法",{
         {"平滑缩放",0},{"双三次插值",1},{"Lanczos 插值",2},{"最近邻（像素画）",3}});
@@ -230,7 +276,7 @@ Converter::Converter(QWidget *owner,const QList<Entry> &items,int current,const 
     resizeRow->addWidget(resizeSettings);size->addLayout(resizeRow);
     widthField=pixels("宽度","W",640);heightField=pixels("高度","H",480);
     widthField->setObjectName("width");heightField->setObjectName("height");
-    auto sizeFields=new QHBoxLayout;sizeFields->addWidget(widthField,1);sizeFields->addWidget(heightField,1);
+    auto sizeFields=new QHBoxLayout;sizeFields->setSpacing(4);sizeFields->addWidget(widthField,1);sizeFields->addWidget(heightField,1);
     sizes=optionButton(Glyph::Down,"sizes","常用尺寸和交换宽高");
     sizeFields->addWidget(sizes);size->addLayout(sizeFields);
     auto swap=sizes->menu()->addAction("交换宽高");
@@ -246,7 +292,7 @@ Converter::Converter(QWidget *owner,const QList<Entry> &items,int current,const 
     }
     enlarge=new QCheckBox("按指定尺寸放大小图像");size->addWidget(enlarge);
     fields->addSpacing(9);
-    auto encoding=group(fields,"格式设置");encoding->setContentsMargins(12,9,12,11);encoding->setSpacing(5);
+    auto encoding=group(fields,"格式设置");encoding->setContentsMargins(12,10,12,16);encoding->setSpacing(7);
     format=new Combo;format->setObjectName("format");format->addItem("自动",QString("auto"));
     for(auto f:writeFormats())format->addItem(f=="jpg"?"JPEG":f.toUpper(),f);
     quality=new Stepper;quality->setObjectName("quality");quality->setRange(1,100);quality->setValue(80);
@@ -259,7 +305,7 @@ Converter::Converter(QWidget *owner,const QList<Entry> &items,int current,const 
     progressive=formatMenu->addAction("渐进式显示");progressive->setCheckable(true);
     optimize=formatMenu->addAction("优化编码表");optimize->setCheckable(true);
     auto option=[&](QString text,QWidget *widget) {
-        auto row=new QHBoxLayout;auto l=label(text);l->setFixedWidth(78);widget->setAccessibleName(text);
+        auto row=new QHBoxLayout;auto l=label(text);l->setFixedWidth(79);widget->setAccessibleName(text);
         row->addWidget(l);row->addWidget(widget);widget->setFixedWidth(121);
         if(widget==format)row->addWidget(formatSettings);
         row->addStretch();encoding->addLayout(row);
@@ -267,7 +313,7 @@ Converter::Converter(QWidget *owner,const QList<Entry> &items,int current,const 
     option("格式",format);option("品质",quality);option("多核",threads);
     preserveExif=new QCheckBox("复制 EXIF 信息");preserveExif->setChecked(true);
     preserveExif->setToolTip("JPEG 和 PNG 保留可用 EXIF，包括源图片可能包含的拍摄位置。");
-    auto keep=new QHBoxLayout;keep->addSpacing(84);keep->addWidget(preserveExif);encoding->addLayout(keep);
+    auto keep=new QHBoxLayout;keep->addSpacing(86);keep->addWidget(preserveExif);encoding->addLayout(keep);
     adjust=new QCheckBox("应用当前图像效果和旋转");
     adjust->setVisible(value.active());adjust->setChecked(value.active());encoding->addWidget(adjust);
     fields->addSpacing(9);
@@ -284,7 +330,7 @@ Converter::Converter(QWidget *owner,const QList<Entry> &items,int current,const 
     preview=new PreviewCanvas;right->addWidget(preview,1);
     bar=new QProgressBar;bar->setTextVisible(false);bar->setFixedHeight(4);bar->setValue(0);bar->hide();right->addWidget(bar);
     errors=new QPlainTextEdit;errors->setReadOnly(true);errors->setMaximumHeight(90);errors->hide();right->addWidget(errors);
-    auto footer=new QHBoxLayout;footer->setContentsMargins(12,10,10,10);footer->setSpacing(8);
+    auto footer=new QHBoxLayout;footer->setContentsMargins(12,10,12,12);footer->setSpacing(8);
     summary=label("","color:#c7c7c7");summary->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Preferred);
     start=button("开始","convertStart");open=button("打开输出文件夹","showOutput");open->hide();
     auto cancel=button("关闭","closeConverter");
@@ -311,7 +357,12 @@ Converter::Converter(QWidget *owner,const QList<Entry> &items,int current,const 
         if(!list->currentItem() && !entries.isEmpty())list->setCurrentItem(list->topLevelItem(0));
         recount();queuePreview();
     });
-    connect(addButton,&QPushButton::clicked,this,&Converter::addFiles);
+    auto erase=new QShortcut(QKeySequence::Delete,list);
+    erase->setContext(Qt::WidgetWithChildrenShortcut);
+    connect(erase,&QShortcut::activated,remove,&QPushButton::click);
+    connect(addButton,&QPushButton::clicked,this,[this]{
+        addFiles(QFileDialog::getOpenFileNames(this,"添加要转换的图片",{},dialogFilter()));
+    });
     connect(choose,&QPushButton::clicked,this,[this]{
         auto dir=QFileDialog::getExistingDirectory(this,"输出文件夹",folder->text());
         if(!dir.isEmpty()) folder->setText(QDir::toNativeSeparators(dir));
@@ -341,11 +392,23 @@ Converter::~Converter() {
 }
 void Converter::add(const Entry &e,bool checked) {
     entries.append(e);
-    auto item=new QTreeWidgetItem(list,{e.label(),displaySize(e.bytes)});
+    auto item=new QTreeWidgetItem(list,{e.label(),transferSize(e.bytes)});
     item->setCheckState(0,checked?Qt::Checked:Qt::Unchecked);item->setToolTip(0,e.location());
 }
-void Converter::addFiles() {
-    auto files=QFileDialog::getOpenFileNames(this,"添加要转换的图片",{},dialogFilter());if(files.isEmpty())return;
+void Converter::dragEnterEvent(QDragEnterEvent *event) {
+    if(!running && (event->possibleActions()&Qt::CopyAction) && !droppedFiles(event->mimeData()).isEmpty()) {
+        event->setDropAction(Qt::CopyAction);event->accept();
+    }
+}
+void Converter::dropEvent(QDropEvent *event) {
+    if(running || !(event->possibleActions()&Qt::CopyAction))return;
+    const auto paths=droppedFiles(event->mimeData());
+    if(paths.isEmpty())return;
+    event->setDropAction(Qt::CopyAction);event->accept();
+    addFiles(paths);
+}
+void Converter::addFiles(const QStringList &files) {
+    if(files.isEmpty() || running)return;
     QSignalBlocker guard(list);
     QHash<QString,int> index;for(int i=0;i<entries.size();++i)index.insert(entries[i].key(),i);
     auto include=[&](const Entry &entry) {
@@ -420,8 +483,8 @@ void Converter::renderPreview() {
     if(index<0 || index>=entries.size()) {preview->populate({{},{},"","请添加图片"});return;}
     previewToken=std::make_shared<std::atomic_bool>(false);
     auto watcher=new QFutureWatcher<Preview>(this);
-    connect(watcher,&QFutureWatcherBase::finished,this,[this,watcher,cancel=previewToken]{
-        watcher->deleteLater();if(!cancelled(cancel))preview->populate(watcher->result());
+    connect(watcher,&QFutureWatcherBase::finished,this,[this,watcher,cancel=previewToken,key=entries.at(index).key()]{
+        watcher->deleteLater();if(!cancelled(cancel))preview->populate(watcher->result(),key);
     });
     watcher->setFuture(QtConcurrent::run([entry=entries.at(index),o=values(),cancel=previewToken]{return previewOne(entry,o,cancel);}));
 }

@@ -1,5 +1,6 @@
 #include "design.h"
 #include <QApplication>
+#include <QAbstractItemView>
 #include <QLibraryInfo>
 #include <QTranslator>
 #include <QLabel>
@@ -14,6 +15,8 @@
 #include <QInputDialog>
 #include <QLineEdit>
 #include <QFileInfo>
+#include <QVariantAnimation>
+#include <QWheelEvent>
 #include <cmath>
 #ifdef Q_OS_WIN
 #include <windows.h>
@@ -25,6 +28,12 @@ namespace {
 class ViewStyle final : public QProxyStyle {
 public:
     ViewStyle() : QProxyStyle(QStyleFactory::create("Fusion")) {}
+    int styleHint(StyleHint hint,const QStyleOption *option,const QWidget *widget,QStyleHintReturn *data) const override {
+        // Menu-style combo scrollers can cover the first and last rows of a
+        // four-item list. Use a regular list view and an actual scroll bar.
+        if(hint==SH_ComboBox_Popup)return 0;
+        return QProxyStyle::styleHint(hint,option,widget,data);
+    }
     void drawPrimitive(PrimitiveElement element,const QStyleOption *opt,QPainter *p,const QWidget *w) const override {
         if(element==PE_IndicatorArrowDown || element==PE_IndicatorArrowUp || element==PE_IndicatorArrowRight || element==PE_IndicatorArrowLeft) {
             p->save();p->setRenderHint(QPainter::Antialiasing);
@@ -248,14 +257,26 @@ void darkTitleBar(QWidget *w) {
     Q_UNUSED(w)
 #endif
 }
-Switch::Switch(bool value,QWidget *owner) : QCheckBox(owner) {
+Switch::Switch(bool value,QWidget *owner) : QCheckBox(owner),position(value?1.:0.) {
     setCursor(Qt::PointingHandCursor);setFixedSize(36,20);setChecked(value);
+    auto slide=new QVariantAnimation(this);
+    slide->setDuration(115);slide->setEasingCurve(QEasingCurve::OutCubic);
+    connect(slide,&QVariantAnimation::valueChanged,this,[this](const QVariant &v){position=v.toReal();update();});
+    connect(this,&QCheckBox::toggled,this,[this,slide](bool checked) {
+        slide->stop();
+        const auto target=checked?1.:0.;
+        if(!isVisible() || !QApplication::isEffectEnabled(Qt::UI_AnimateCombo)) {
+            position=target;update();return;
+        }
+        slide->setStartValue(position);slide->setEndValue(target);slide->start();
+    });
 }
 void Switch::paintEvent(QPaintEvent *) {
     QPainter p(this);p.setRenderHint(QPainter::Antialiasing);p.setPen(Qt::NoPen);
-    p.setBrush(isChecked()?QColor(underMouse()?"#43aaff":"#2099f4"):QColor(underMouse()?"#636363":"#515151"));
+    if(!isEnabled())p.setOpacity(.5);
+    p.setBrush(isChecked()?QColor(underMouse()?"#43aaff":"#249afa"):QColor(underMouse()?"#636363":"#515151"));
     p.drawRoundedRect(QRectF(0,0,36,20),10,10);p.setBrush(Qt::white);
-    p.drawEllipse(QPointF(isChecked()?26:10,10),7,7);
+    p.drawEllipse(QPointF(10+16*position,10),isDown()?8:7,7);
     if(hasFocus()){p.setBrush(Qt::NoBrush);p.setPen(Qt::white);p.drawRoundedRect(QRectF(.5,.5,35,19),10,10);}
 }
 namespace {
@@ -269,10 +290,45 @@ void paintArrow(QPainter &p,QPointF center,bool up,bool enabled) {
     p.restore();
 }
 }
+Combo::Combo(QWidget *parent):QComboBox(parent) {
+    setFocusPolicy(Qt::StrongFocus);
+}
+void Combo::wheelEvent(QWheelEvent *e) {
+    if(hasFocus())QComboBox::wheelEvent(e);else e->ignore();
+}
+void Combo::showPopup() {
+    auto popup=view()->window();
+    if(popup->windowType()==Qt::Popup) {
+        popup->setAttribute(Qt::WA_TranslucentBackground);
+        popup->setAutoFillBackground(false);
+        if(auto frame=qobject_cast<QFrame *>(popup))frame->setFrameShape(QFrame::NoFrame);
+    }
+    QComboBox::showPopup();
+}
 void Combo::paintEvent(QPaintEvent *event) {
-    QComboBox::paintEvent(event);
+    const bool compact=property("inlineChoice").toBool();
+    if(!compact)QComboBox::paintEvent(event);
     QPainter p(this);
-    paintArrow(p,QPointF(width()-12,height()*.5),false,isEnabled());
+    if(compact) {
+        p.setRenderHint(QPainter::Antialiasing);
+        if(underMouse() || hasFocus()) {
+            p.setBrush(QColor("#343434"));
+            p.setPen(hasFocus()?QPen(accent):QPen(Qt::NoPen));
+            p.drawRoundedRect(QRectF(rect()).adjusted(.5,.5,-.5,-.5),6,6);
+        }
+        auto area=rect().adjusted(6,0,-24,0);
+        p.setPen(isEnabled()?light:muted);
+        p.drawText(area,Qt::AlignVCenter|Qt::AlignRight,fontMetrics().elidedText(currentText(),Qt::ElideRight,area.width()));
+        p.setPen(Qt::NoPen);p.setBrush(QColor(255,255,255,underMouse()?33:23));
+        p.drawRoundedRect(QRectF(width()-18,height()*.5-8,16,16),4,4);
+    }
+    paintArrow(p,QPointF(width()-(compact?10:12),height()*.5),false,isEnabled());
+}
+Stepper::Stepper(QWidget *parent):QSpinBox(parent) {
+    setFocusPolicy(Qt::StrongFocus);
+}
+void Stepper::wheelEvent(QWheelEvent *e) {
+    if(hasFocus())QSpinBox::wheelEvent(e);else e->ignore();
 }
 void Stepper::paintEvent(QPaintEvent *event) {
     QSpinBox::paintEvent(event);
@@ -359,7 +415,8 @@ void styleApp() {
         QComboBox::drop-down { subcontrol-origin:padding; subcontrol-position:center right; width:22px; border:0; background:transparent; }
         QComboBox::down-arrow, QSpinBox::up-arrow, QSpinBox::down-arrow { width:0; height:0; }
         QComboBox QAbstractItemView { background:#303030; border:1px solid #555; padding:5px; border-radius:8px; selection-background-color:#185986; selection-color:#fff; outline:none; }
-        QComboBox QAbstractItemView::item { min-height:25px; padding-left:4px; border-radius:5px; }
+        QComboBox QAbstractItemView::item { min-height:26px; padding:1px 6px; border-radius:5px; }
+        QComboBox QAbstractItemView::item:selected { background:#28557b; color:#fff; }
         QSpinBox::up-button, QSpinBox::down-button { width:17px; border:none; background:transparent; }
         QSpinBox::up-button:hover, QSpinBox::down-button:hover { background:#4b4b4b; border-radius:4px; }
         QListWidget::item { padding:4px; border-radius:4px; }

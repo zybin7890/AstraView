@@ -21,6 +21,9 @@
 #include <QScreen>
 #include <QSignalBlocker>
 #include <QSlider>
+#include <QStyle>
+#include <QStyleOptionSlider>
+#include <QToolTip>
 #include <QWindow>
 #ifdef Q_OS_WIN
 #include <windows.h>
@@ -29,6 +32,37 @@
 
 namespace view {
 namespace {
+// Some Qt versions treat a groove click as PageUp/PageDown even when the
+// style requests absolute positioning. Keep handle drags native and map
+// clicks on the track to the same range the handle can actually travel.
+class PageSlider final : public QSlider {
+    bool seeking=false;
+    bool seek(QMouseEvent *event,bool first=false) {
+        QStyleOptionSlider opt;
+        initStyleOption(&opt);
+        const auto handle=style()->subControlRect(QStyle::CC_Slider,&opt,QStyle::SC_SliderHandle,this);
+        if(first && handle.contains(event->position().toPoint()))return false;
+        const auto track=style()->subControlRect(QStyle::CC_Slider,&opt,QStyle::SC_SliderGroove,this);
+        if(first){seeking=true;setSliderDown(true);}
+        const int x=event->position().toPoint().x()-track.left()-handle.width()/2;
+        setSliderPosition(QStyle::sliderValueFromPosition(minimum(),maximum(),x,
+                          track.width()-handle.width(),opt.upsideDown));
+        event->accept();
+        return true;
+    }
+public:
+    PageSlider():QSlider(Qt::Horizontal){}
+    void mousePressEvent(QMouseEvent *event) override {
+        if(event->button()!=Qt::LeftButton || !seek(event,true))QSlider::mousePressEvent(event);
+    }
+    void mouseMoveEvent(QMouseEvent *event) override {
+        if(seeking)seek(event);else QSlider::mouseMoveEvent(event);
+    }
+    void mouseReleaseEvent(QMouseEvent *event) override {
+        if(!seeking || event->button()!=Qt::LeftButton)return QSlider::mouseReleaseEvent(event);
+        seek(event);seeking=false;setSliderDown(false);
+    }
+};
 class CaptionGlyph final : public QToolButton {
     int type;
 public:
@@ -39,7 +73,13 @@ public:
     }
     void paintEvent(QPaintEvent *) override {
         QPainter p(this);
-        if(underMouse() && isEnabled())p.fillRect(rect(),type==3?QColor("#c42b1c"):QColor("#5b5b5b"));
+        if(underMouse() && isEnabled()) {
+            p.setRenderHint(QPainter::Antialiasing);
+            p.setPen(Qt::NoPen);
+            p.setBrush(type==3?QColor(isDown()?"#a21f15":"#c42b1c"):QColor(isDown()?"#525252":"#606060"));
+            p.drawRoundedRect(rect().adjusted(1,2,-1,-2),4,4);
+            p.setRenderHint(QPainter::Antialiasing,false);
+        }
         p.translate(22,14);
         p.setPen(QPen(QColor("#fafafa"),1));
         if(type==0) {
@@ -56,6 +96,7 @@ public:
     }
 };
 void fade(QWidget *widget,bool shown,bool animate) {
+    widget->setAttribute(Qt::WA_TransparentForMouseEvents,!shown);
     auto fx=static_cast<QGraphicsOpacityEffect *>(widget->graphicsEffect());
     if(!fx) {
         fx=new QGraphicsOpacityEffect(widget);fx->setOpacity(widget->isVisible()?1.:0.);
@@ -107,8 +148,12 @@ void Window::prepareChrome() {
     commands=new QWidget;commands->setObjectName("commands");commands->setFixedHeight(28);
     commands->setStyleSheet(R"(
         QWidget#commands { background:#2b2b2b; }
-        QToolButton { border:none; border-radius:0; color:#efefef; background:transparent; font-size:12px; }
-        QToolButton:hover, QToolButton:pressed {background:#4a4a4a;}
+        QToolButton { border:none; border-radius:5px; color:#efefef; background:transparent; font-size:12px; }
+        QToolButton#exifButton {padding-left:4px;}
+        QToolButton#hdrButton {padding-left:2px;}
+        QToolButton#pictureButton {padding-left:8px;}
+        QToolButton:hover {background:#404040;}
+        QToolButton:pressed {background:#4a4a4a;}
         QToolButton:focus {border:1px solid #78bafa;}
         QToolButton:checked {background:#484848;}
         QToolButton::menu-indicator { width:0; image:none; }
@@ -116,7 +161,7 @@ void Window::prepareChrome() {
     auto buttons=new QHBoxLayout(commands);buttons->setContentsMargins(0,0,4,0);buttons->setSpacing(0);
     auto barButton=[&](QString id,QString text,int w,QMenu *menu=nullptr) {
         auto b=new QToolButton;
-        b->setObjectName(id);b->setFixedSize(w,28);b->setText(text);b->setAccessibleName(text);
+        b->setObjectName(id);b->setFixedSize(w,24);b->setText(text);b->setAccessibleName(text);
         b->setCursor(Qt::PointingHandCursor);b->setFocusPolicy(Qt::NoFocus);
         if(menu){b->setMenu(menu);b->setPopupMode(QToolButton::InstantPopup);}
         buttons->addWidget(b);return b;
@@ -143,15 +188,16 @@ void Window::prepareChrome() {
     pinTop->setIcon(icon(Glyph::Pin));pinTop->setIconSize(QSize(14,14));pinTop->setCheckable(true);
     connect(pinTop,&QToolButton::clicked,actions["pinTop"],&QAction::trigger);
     header->addWidget(commands);
-    auto closeHint=[this]{chromeTimer.start();canvas->setFocus();};
+    auto closeHint=[this]{chromeTimer.start(480);canvas->setFocus();};
     for(auto m:{fileMenu,slideMenu,copyMenu,pictureMenu,zoomMenu,groupMenu,bookmarkMenu,contextMenu})connect(m,&QMenu::aboutToHide,this,closeHint);
 
     bottom=new QWidget(sheet);bottom->setObjectName("bottomControls");bottom->setFixedHeight(45);
     bottom->setStyleSheet(R"(
         QWidget#bottomControls {background:#343434;}
         QSlider {background:transparent;border:none;}
-        QToolButton,QPushButton {border:0;border-radius:3px; background:transparent; color:#f1f1f1; font-size:13px; padding:0;}
+        QToolButton,QPushButton {border:0;border-radius:6px; background:transparent; color:#f1f1f1; font-size:13px; padding:0;}
         QToolButton:hover,QPushButton:hover {background:#515151;}
+        QToolButton:pressed,QPushButton:pressed {background:#464646;}
         QToolButton:checked {background:#434e59;}
         QToolButton:focus,QPushButton:focus {border:1px solid #78bafa;}
         QSlider::handle:horizontal { background:#f5f5f5; width:12px; height:12px; margin:-5px 0; border-radius:6px; }
@@ -168,9 +214,21 @@ void Window::prepareChrome() {
     indexControl=new QPushButton;indexControl->setFixedSize(71,28);indexControl->setCursor(Qt::PointingHandCursor);
     indexControl->setObjectName("counter");indexControl->setAccessibleName("选择图片");
     connect(indexControl,&QPushButton::clicked,this,&Window::selectPage);controls->addWidget(indexControl);
-    pageSlider=new QSlider(Qt::Horizontal);pageSlider->setObjectName("pageSlider");
+    pageSlider=new PageSlider;pageSlider->setObjectName("pageSlider");
     pageSlider->setAccessibleName("图片位置");pageSlider->setMinimumWidth(20);pageSlider->setFocusPolicy(Qt::NoFocus);
+    // Do not cancel and restart full-resolution decodes for each pixel of a drag.
+    pageSlider->setTracking(false);
     controls->addWidget(pageSlider,1);
+    connect(pageSlider,&QSlider::sliderMoved,this,[this](int n){
+        if(n<0 || n>=entries.size())return;
+        indexControl->setText(QString("%1 / %2").arg(n+1).arg(entries.size()));
+        if(prefs.hints) {
+            const auto name=pageSlider->fontMetrics().elidedText(entries[n].label(),Qt::ElideMiddle,350);
+            const auto x=QStyle::sliderPositionFromValue(0,pageSlider->maximum(),n,pageSlider->width()-12)+6;
+            QToolTip::showText(pageSlider->mapToGlobal(QPoint(x,-42)),"<span>"+name.toHtmlEscaped()+"</span>",pageSlider);
+        }
+    });
+    connect(pageSlider,&QSlider::sliderReleased,this,[this]{QToolTip::hideText();updateTitle();});
     connect(pageSlider,&QSlider::valueChanged,this,[this](int n){if(n!=current && !entries.isEmpty())navigate(n);});
     controls->addSpacing(5);
     turnLeft=tool(Glyph::Back,"previousButton","上一张，右键向前 10 张",33);
@@ -229,7 +287,8 @@ void Window::updateTitle() {
     fileTitle->setToolTip(current>=0?entries[current].location():text);
     tinyTitle->setText(tinyTitle->fontMetrics().elidedText(text,Qt::ElideMiddle,width()-32));
     tinyTitle->adjustSize();
-    indexControl->setText(current<0?"0 / 0":QString("%1 / %2").arg(current+1).arg(entries.size()));
+    if(!pageSlider->isSliderDown())
+        indexControl->setText(current<0?"0 / 0":QString("%1 / %2").arg(current+1).arg(entries.size()));
     zoomControl->setText(current<0?"100%":QString::number(canvas->zoom()*100,'f',canvas->zoom()<.1?1:0)+"%");
 }
 void Window::refreshBars() {
@@ -240,6 +299,9 @@ void Window::refreshBars() {
     QSignalBlocker block(pageSlider);
     pageSlider->setRange(0,qMax(0,int(entries.size()-1)));pageSlider->setValue(qMax(0,current));
     pageSlider->setEnabled(entries.size()>1);
+    const auto count=QString::number(entries.size());
+    const auto target=indexControl->fontMetrics().horizontalAdvance(count+" / "+count)+12;
+    indexControl->setFixedWidth(qBound(71,target,width()>=640?120:82));
     zoomControl->setEnabled(loaded());
     commands->findChild<QToolButton *>("exifButton")->setVisible(current>=0 && width()>=560);
     maximizeButton->setToolTip(isMaximized()?"还原":"最大化");
@@ -296,22 +358,27 @@ void Window::popBar(bool upper,bool lower) {
     if(upper!=topVisible) {topVisible=upper;fade(top,upper,prefs.canvas.animation);changed=true;}
     if(lower!=bottomVisible) {bottomVisible=lower;fade(bottom,lower,prefs.canvas.animation);changed=true;}
     if(changed)rearrange();
-    if(upper||lower)chromeTimer.start();
+    const bool transient=(upper && (!prefs.lockTop || isFullScreen())) ||
+                         (lower && (!prefs.lockBottom || isFullScreen()));
+    if(transient)chromeTimer.start(1450);else chromeTimer.stop();
 }
 void Window::hideTransient() {
-    if(qApp->activePopupWidget() || qApp->activeModalWidget()) {chromeTimer.start();return;}
+    if(qApp->activePopupWidget() || qApp->activeModalWidget() || pageSlider->isSliderDown()) {
+        chromeTimer.start(480);return;
+    }
     const auto pos=sheet->mapFromGlobal(QCursor::pos());
     const bool inside=sheet->rect().contains(pos);
     popBar(inside && pos.y()<=top->height() && topVisible,
-           inside && pos.y()>=bottom->y() && bottomVisible);
+           inside && bottom->geometry().contains(pos) && bottomVisible);
 }
 void Window::motion(const QPoint &pos) {
-    if (!sheet->rect().contains(pos))return;
+    if(!sheet->rect().contains(pos) || pageSlider->isSliderDown())return;
     auto y=pos.y();
     int edge=topVisible?58:38;
     if(y<edge)popBar(true,false);
-    else if(y>=bottom->y()+(bottomVisible?-4:10))popBar(false,true);
-    else if((topVisible && !prefs.lockTop)||(bottomVisible && !prefs.lockBottom))
+    else if(y>=bottom->y()+(bottomVisible?-4:10) && y<bottom->y()+bottom->height())popBar(false,true);
+    else if((topVisible && (!prefs.lockTop || isFullScreen())) ||
+            (bottomVisible && (!prefs.lockBottom || isFullScreen())))
         chromeTimer.start(480);
 }
 void Window::fullscreen() {
@@ -345,7 +412,7 @@ bool Window::eventFilter(QObject *object,QEvent *event) {
     if(!widget || widget->window()!=this)return QMainWindow::eventFilter(object,event);
     if(event->type()==QEvent::MouseMove) {
         auto mouse=static_cast<QMouseEvent *>(event);
-        motion(sheet->mapFromGlobal(mouse->globalPosition().toPoint()));
+        if(!mouse->buttons())motion(sheet->mapFromGlobal(mouse->globalPosition().toPoint()));
     }
     if(event->type()==QEvent::MouseButtonPress || event->type()==QEvent::MouseButtonDblClick) {
         auto mouse=static_cast<QMouseEvent *>(event);

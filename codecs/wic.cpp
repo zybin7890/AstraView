@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-MIT-NC-No-Rust
+#include "dds.h"
 #include <memory>
+#include <QImageReader>
 #ifdef ASTRA_USE_AVIF
 #include "nativeavif.h"
 #endif
@@ -27,6 +29,8 @@ QByteArray identify(QIODevice *dev, QByteArray hint = {})
         || dev->size() - dev->pos() > maxBytes) return {};
     const auto h = dev->peek(32);
     if (h.size() < 12) return {};
+    if (h.startsWith("DDS ")) return "dds";
+    if (h.startsWith("II\xbc") && (h[3]==1 || h[3]==0)) return "jxr";
     if (h.mid(4,4) == "ftyp") {
         const auto length = qFromBigEndian<quint32>(h.constData());
         if (length < 16 || length > 4096 || length % 4) return {};
@@ -143,6 +147,7 @@ struct Apartment {
 struct Decode {
     Apartment com;
     QByteArray data;
+    std::unique_ptr<Dds> dds;
 #ifdef ASTRA_USE_AVIF
     std::unique_ptr<NativeAvif> native;
 #endif
@@ -161,6 +166,11 @@ struct Decode {
         const auto start = dev->pos();
         data = dev->read(length);
         if (!dev->seek(start) || data.size()!=length) return;
+        if (key=="dds") {
+            dds=std::make_unique<Dds>();
+            size=dds->parse(data);
+            return;
+        }
 #ifdef ASTRA_USE_AVIF
         if (key=="avif") {
             native = std::make_unique<NativeAvif>();
@@ -177,11 +187,13 @@ struct Decode {
         size = {};
         const auto length = data.size();
         const bool heif = key=="heic" || key=="heif" || key=="avif";
+        const auto &codec = key=="jxr" ? CLSID_WICWmpDecoder :
+                            heif ? CLSID_WICHeifDecoder : CLSID_WICRAWDecoder;
         UINT w=0,h=0;
         if (FAILED(CoCreateInstance(CLSID_WICImagingFactory,nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(&factory)))
             || FAILED(factory->CreateStream(&stream))
             || FAILED(stream->InitializeFromMemory(reinterpret_cast<BYTE *>(data.data()),UINT(length)))
-            || FAILED(CoCreateInstance(heif ? CLSID_WICHeifDecoder : CLSID_WICRAWDecoder,
+            || FAILED(CoCreateInstance(codec,
                                        nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(&decoder)))
             || FAILED(decoder->Initialize(stream.Get(),WICDecodeMetadataCacheOnDemand))
             || FAILED(decoder->GetFrame(0,&frame)) || FAILED(frame->GetSize(&w,&h))
@@ -258,6 +270,17 @@ public:
         const QSize target = scaled.isValid() ? scaled : s.size;
         QImage out;
         if (!validSize(target)) return false;
+        if (s.dds) {
+            const auto limit=QImageReader::allocationLimit();
+            if (limit>0 && qint64(target.width())*target.height()*4 > qint64(limit)*1024*1024)
+                return false;
+            if (!s.dds->read(s.data,out)) return false;
+            if (target!=s.size) out=out.scaled(target,Qt::IgnoreAspectRatio,Qt::SmoothTransformation);
+            if (out.isNull()) return false;
+            current=next++;
+            *image=std::move(out);
+            return true;
+        }
 #ifdef ASTRA_USE_AVIF
         if (s.native) {
             if (!allocateImage(target,s.native->outputFormat(),&out)) return false;
@@ -310,7 +333,7 @@ public:
     Capabilities capabilities(QIODevice *device,const QByteArray &format) const override
     {
         if (!device || device->size()==0) {
-            static const auto keys = QByteArray("heif heic hif avif avifs cr2 cr3 nef nrw arw sr2 srf dng orf raf rw2 pef srw raw rwl 3fr erf kdc dcr mos mrw crw").split(' ');
+            static const auto keys = QByteArray("jxr wdp hdp dds heif heic hif avif avifs cr2 cr3 nef nrw arw sr2 srf dng orf raf rw2 pef srw raw rwl 3fr erf kdc dcr mos mrw crw").split(' ');
             return keys.contains(format.toLower()) ? CanRead : Capabilities{};
         }
         return identify(device,format).isEmpty() ? Capabilities{} : CanRead;

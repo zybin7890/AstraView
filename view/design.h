@@ -28,6 +28,7 @@ void styleApp();
 void darkTitleBar(QWidget *);
 Secret passwordPrompt(QWidget *,const QString &archive,bool retry);
 class Switch final : public QCheckBox {
+    qreal position;
 public:
     explicit Switch(bool value,QWidget *owner=nullptr);
     void paintEvent(QPaintEvent *) override;
@@ -36,12 +37,17 @@ protected:
 };
 class Combo final : public QComboBox {
 public:
-    using QComboBox::QComboBox;
+    explicit Combo(QWidget *parent=nullptr);
     void paintEvent(QPaintEvent *) override;
+    void showPopup() override;
+protected:
+    void wheelEvent(QWheelEvent *) override;
 };
 class Stepper final : public QSpinBox {
 public:
-    using QSpinBox::QSpinBox;
+    explicit Stepper(QWidget *parent=nullptr);
     void paintEvent(QPaintEvent *) override;
+protected:
+    void wheelEvent(QWheelEvent *) override;
 };
 } // namespace view

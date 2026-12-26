@@ -1,13 +1,17 @@
 if(NOT WIN32)
     return()
 endif()
-add_library(AstraImageFormats MODULE wic.cpp formats.json)
+add_library(AstraImageFormats MODULE wic.cpp dds.cpp dds.h bc7.cpp formats.json)
 target_link_libraries(AstraImageFormats PRIVATE Qt6::Core Qt6::Gui windowscodecs ole32 uuid)
 set_target_properties(AstraImageFormats PROPERTIES
     AUTOMOC ON PREFIX "" qt_no_entrypoint TRUE
     LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/imageformats"
     RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/imageformats")
 install(TARGETS AstraImageFormats DESTINATION bin/imageformats)
+add_subdirectory(bpg)
+if(TARGET AstraBpg)
+    add_dependencies(AstraImageFormats AstraBpg)
+endif()
 add_subdirectory(exr)
 if(TARGET AstraExr)
     add_dependencies(AstraImageFormats AstraExr)

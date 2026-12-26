@@ -22,6 +22,9 @@ public:
     Converter(QWidget *owner, const QList<Entry> &entries, int index, const Effects &, bool color);
     ~Converter() override;
     void reject() override;
+protected:
+    void dragEnterEvent(QDragEnterEvent *) override;
+    void dropEvent(QDropEvent *) override;
 private:
     QList<Entry> entries;
     Effects effects;
@@ -47,7 +50,7 @@ private:
     Cancel token, previewToken;
     int progress = 0, succeeded = 0, launched = 0, parallel = 1;
     void add(const Entry &, bool checked);
-    void addFiles();
+    void addFiles(const QStringList &files);
     void recount();
     void updateFields();
     void queuePreview();

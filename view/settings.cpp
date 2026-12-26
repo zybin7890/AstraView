@@ -79,11 +79,11 @@ class DragTitle final : public QWidget {
 public:
     explicit DragTitle(const QString &text,QDialog *dialog) : QWidget(dialog) {
         setFixedHeight(34);
-        auto row=new QHBoxLayout(this);row->setContentsMargins(15,0,4,0);row->setSpacing(7);
+        auto row=new QHBoxLayout(this);row->setContentsMargins(15,0,8,0);row->setSpacing(9);
         auto mark=label("");mark->setPixmap(qApp->windowIcon().pixmap(QSize(20,20),devicePixelRatioF()));
         row->addWidget(mark);row->addWidget(label(text,"font-size:12px;color:#fff;"));row->addStretch();
         auto close=tool(Glyph::Close,"dialogClose","关闭",30);close->setIconSize(QSize(16,16));
-        close->setStyleSheet("QToolButton{background:transparent;border:none;}QToolButton:hover{background:#c42b1c;}");
+        close->setStyleSheet("QToolButton{background:transparent;border:none;border-radius:6px;}QToolButton:hover{background:#c42b1c;}");
         connect(close,&QToolButton::clicked,dialog,&QDialog::reject);
         row->addWidget(close);
     }
@@ -92,12 +92,31 @@ public:
 QPushButton *compactButton(const QString &text) {
     auto b=new QPushButton(text);b->setCursor(Qt::PointingHandCursor);b->setAutoDefault(false);return b;
 }
+class SettingLabel final : public QLabel {
+public:
+    SettingLabel(const QString &text,QWidget *field):QLabel(text) {
+        setBuddy(field);setWordWrap(true);setTextFormat(Qt::PlainText);
+        setStyleSheet("font-size:13px;color:#f6f6f6;");
+        if(qobject_cast<QCheckBox *>(field))setCursor(Qt::PointingHandCursor);
+    }
+    void mousePressEvent(QMouseEvent *e) override {
+        if(e->button()==Qt::LeftButton && qobject_cast<QCheckBox *>(buddy()))e->accept();
+        else QLabel::mousePressEvent(e);
+    }
+    void mouseReleaseEvent(QMouseEvent *e) override {
+        auto toggle=qobject_cast<QCheckBox *>(buddy());
+        if(toggle && e->button()==Qt::LeftButton && rect().contains(e->position().toPoint())) {
+            toggle->click();e->accept();return;
+        }
+        QLabel::mouseReleaseEvent(e);
+    }
+};
 struct OptionPage {
     QWidget *content=new QWidget;
     QVBoxLayout *body=new QVBoxLayout(content);
     QVBoxLayout *rows=nullptr;
     OptionPage(QStackedWidget *stack) {
-        body->setContentsMargins(22,24,25,20);body->setSpacing(8);body->setAlignment(Qt::AlignTop);
+        body->setContentsMargins(18,26,24,20);body->setSpacing(8);body->setAlignment(Qt::AlignTop);
         content->setStyleSheet("QWidget#page{background:#212121;}");content->setObjectName("page");
         auto area=new QScrollArea;area->setWidgetResizable(true);area->setWidget(content);
         area->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
@@ -105,7 +124,7 @@ struct OptionPage {
     }
     void group(const QString &name) {
         if(rows)body->addSpacing(20);
-        auto title=label(name,"font-weight:600;font-size:16px;padding-left:5px;color:white;");
+        auto title=label(name,"font-weight:600;font-size:16px;padding-left:6px;color:white;");
         title->setFixedHeight(24);body->addWidget(title);
         auto box=new QFrame;box->setObjectName("groupBox");
         box->setStyleSheet("#groupBox{background:#262626;border-radius:8px;}");
@@ -114,12 +133,11 @@ struct OptionPage {
     }
     void row(const QString &name,QWidget *field) {
         if(rows->count()) {
-            auto line=new QWidget;line->setStyleSheet("background:#323232;");line->setFixedHeight(1);rows->addWidget(line);
+            auto line=new QWidget;line->setStyleSheet("background:#333333;margin:0 9px;");line->setFixedHeight(1);rows->addWidget(line);
         }
         auto w=new QWidget;auto l=new QHBoxLayout(w);l->setContentsMargins(12,2,8,2);l->setSpacing(10);
         w->setMinimumHeight(36);
-        auto text=label(name,"font-size:13px;color:#f6f6f6;");text->setWordWrap(true);
-        text->setBuddy(field);l->addWidget(text,1);l->addWidget(field);
+        auto text=new SettingLabel(name,field);l->addWidget(text,1);l->addWidget(field);
         if(field->accessibleName().isEmpty())field->setAccessibleName(name);
         rows->addWidget(w);
     }
@@ -131,6 +149,7 @@ struct OptionPage {
     template<typename T>
     void choice(const QString &name,T &value,const QStringList &names) {
         auto box=new Combo;box->addItems(names);box->setCurrentIndex(int(value));
+        box->setProperty("inlineChoice",true);box->setMinimumWidth(134);
         box->setMaximumWidth(255);box->setCursor(Qt::PointingHandCursor);
         QObject::connect(box,&QComboBox::currentIndexChanged,box,[&value](int n){value=T(n);});
         row(name,box);
@@ -204,20 +223,22 @@ void Window::options() {
     d.setStyleSheet(R"(
         #viewSettings { background:#212121; }
         QScrollArea { background:#212121; }
-        QComboBox,QSpinBox {background:#303030;color:#fff;border:1px solid #383838;min-height:18px;padding:3px 7px;font-size:12px;}
-        QPushButton {background:#343434;border:0;min-height:18px;padding:5px 12px;font-size:12px;}
+        QComboBox,QSpinBox {background:#303030;color:#fff;border:1px solid #383838;border-radius:6px;min-height:18px;padding:3px 7px;font-size:12px;}
+        QComboBox[inlineChoice="true"] {font-size:13px;min-height:21px;}
+        QPushButton {background:#343434;border:0;border-radius:6px;min-height:18px;padding:5px 12px;font-size:12px;}
         QPushButton:hover {background:#464646;}
-        QPushButton#settingsApply {background:#0077d4;border-radius:6px;color:#fff;font-weight:600;}
+        QPushButton#settingsApply {background:#0077d4;border-radius:6px;color:#fff;font-weight:600;min-height:22px;}
         QPushButton#settingsApply:hover {background:#168bee;}
         QPushButton#settingsReset {background:transparent;}
-        QToolButton[nav="true"] {color:#f6f6f6; background:transparent; border:0; border-radius:7px;padding-left:6px;text-align:left;font-size:12px;}
+        QPushButton#settingsReset:hover {background:#333333;}
+        QToolButton[nav="true"] {color:#f6f6f6; background:transparent; border:0; border-radius:7px;padding-left:7px;text-align:left;font-size:12px;}
         QToolButton[nav="true"]:hover {background:#292929;}
         QToolButton[nav="true"]:checked {background:#303030;color:#fff;}
         QToolButton[nav="true"]:focus,QPushButton:focus {border:1px solid #80b9e9;}
     )");
     auto main=new QVBoxLayout(&d);main->setContentsMargins(0,0,0,0);main->setSpacing(0);
     main->addWidget(new DragTitle("设置",&d));
-    auto middle=new QHBoxLayout;middle->setContentsMargins(6,6,0,0);middle->setSpacing(4);
+    auto middle=new QHBoxLayout;middle->setContentsMargins(6,7,0,0);middle->setSpacing(4);
     auto nav=new QVBoxLayout;nav->setSpacing(4);
     auto pages=new QStackedWidget;pages->setObjectName("settingsPages");
     auto buttons=new QButtonGroup(&d);buttons->setExclusive(true);
@@ -243,15 +264,15 @@ void Window::options() {
     OptionPage general(pages);
     general.group("常规设置");
     general.toggle("按 ESC 退出",draft.escapeQuit);
-    general.toggle("不允许运行多个 AstraView 实例（重启后生效）",draft.singleInstance);
+    general.toggle("不允许运行多个 AstraView 实例",draft.singleInstance)->setToolTip("重启应用后生效");
     general.toggle("删除文件时确认",draft.confirmDelete);
     general.toggle("始终位于顶部 (Ctrl+A)",draft.pinned);
 #ifdef Q_OS_WIN
     general.toggle("吸附窗口",draft.snap);
 #endif
     const QStringList ends{"无操作","询问","转到首个文件","转到下一个文件夹"};
-    general.choice("在最后 / 第一张图像上时的操作",draft.lastAction,ends);
-    general.choice("在压缩包中最后 / 第一张图像上时的操作",draft.lastArchive,ends);
+    general.choice("在最后/第一张图像上时的操作",draft.lastAction,ends);
+    general.choice("在压缩包中最后/第一张图像上时的操作",draft.lastArchive,ends);
     general.group("窗口设置");
     general.toggle("记住上次窗口大小和位置",draft.rememberWindow);
     general.toggle("保存最近打开的文件和文件夹路径",draft.remember);

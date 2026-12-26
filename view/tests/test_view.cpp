@@ -10,6 +10,7 @@
 #include <QColorSpace>
 #include <QDataStream>
 #include <QDialog>
+#include <QDropEvent>
 #include <QFile>
 #include <QImageReader>
 #include <QInputDialog>
@@ -18,6 +19,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QMenu>
+#include <QMimeData>
 #include <QMovie>
 #include <QPainter>
 #include <QProcess>
@@ -32,6 +34,8 @@
 #include <QTemporaryDir>
 #include <QTest>
 #include <QToolButton>
+#include <QTreeWidget>
+#include <QUrl>
 #include <QtEndian>
 #ifdef Q_OS_WIN
 #include <windows.h>
@@ -57,11 +61,15 @@ void fixture(const QString &path,QColor c,QSize size={360,540}) {
     p.end();
     QVERIFY2(img.save(path),qPrintable(path));
 }
-void snapshot(QWidget *widget,const QString &file) {
+void snapshot(QWidget *widget,const QString &file,QWidget *overlay=nullptr) {
     auto directory=qEnvironmentVariable("ASTRA_VIEW_SHOTS");
     if(directory.isEmpty() || !widget) return;
     QDir().mkpath(directory);
     auto screen=widget->grab().toImage();
+    if(overlay) {
+        QPainter painter(&screen);
+        painter.drawPixmap(widget->mapFromGlobal(overlay->mapToGlobal(QPoint())),overlay->grab());
+    }
     if(screen.devicePixelRatio()>1.)screen=screen.scaled(widget->size(),Qt::KeepAspectRatio,Qt::SmoothTransformation);
     QVERIFY(screen.save(QDir(directory).filePath(file+".png")));
 }
@@ -795,6 +803,111 @@ private slots:
         w.closeFile();QVERIFY(!w.loaded());QCOMPARE(w.pageCount(),0);
         w.close();
     }
+    void edgeControls() {
+        Window w(dir.filePath("edges.ini"));w.prefs.canvas.animation=false;w.prefs.hints=false;
+        w.resize(853,735);w.show();w.open({first});QTRY_VERIFY(w.loaded());
+        w.popBar(false,false);
+        const auto area=w.surface()->geometry();
+        w.motion({246,8});QVERIFY(w.top->isVisible());QVERIFY(!w.bottom->isVisible());
+        QTest::mouseClick(w.pinTop,Qt::LeftButton);
+        QCOMPARE(w.surface()->geometry().top(),area.top()+w.top->height());
+        w.motion({246,w.height()-9});QVERIFY(w.top->isVisible());QVERIFY(w.bottom->isVisible());
+        QTest::mouseClick(w.pinBottom,Qt::LeftButton);
+        QCOMPARE(w.surface()->geometry().bottom(),area.bottom()-w.bottom->height());
+        QTest::mouseClick(w.pinBottom,Qt::LeftButton);QTest::mouseClick(w.pinTop,Qt::LeftButton);
+        QCOMPARE(w.surface()->geometry(),area);
+        w.popBar(false,true);
+        auto slider=w.pageSlider;QVERIFY(slider->isVisible());
+        QPoint start(6,slider->height()/2),end(slider->width()-6,slider->height()/2);
+        QTest::mousePress(slider,Qt::LeftButton,{},start);
+        QMouseEvent move(QEvent::MouseMove,end,slider->mapToGlobal(end),Qt::NoButton,Qt::LeftButton,{});
+        QCoreApplication::sendEvent(slider,&move);
+        QCOMPARE(w.pageIndex(),0);QCOMPARE(w.indexControl->text(),"3 / 3");
+        QTest::mouseRelease(slider,Qt::LeftButton,{},end);
+        QTRY_VERIFY(w.loaded() && w.pageIndex()==2);
+        QTest::mouseClick(slider,Qt::LeftButton,{},slider->rect().center());
+        QTRY_VERIFY(w.loaded() && w.pageIndex()==1);
+        QTest::mouseClick(slider,Qt::LeftButton,{},QPoint(1,start.y()));
+        QTRY_VERIFY(w.loaded() && w.pageIndex()==0);
+        QTest::mouseClick(slider,Qt::LeftButton,{},QPoint(slider->width()-2,start.y()));
+        QTRY_VERIFY(w.loaded() && w.pageIndex()==2);
+        w.toggleStrip();w.popBar(false,false);
+        w.motion({246,w.height()-9});QVERIFY(!w.bottom->isVisible());
+        w.motion({246,w.strip->y()-9});QVERIFY(w.bottom->isVisible());
+        w.close();
+    }
+    void settingsRows() {
+        Window w(dir.filePath("settings-rows.ini"));w.show();
+        bool toggled=false,changed=false,selected=false;
+        QTimer wait;
+        connect(&wait,&QTimer::timeout,&w,[&]{
+            auto dialog=qobject_cast<QDialog *>(qApp->activeModalWidget());
+            if(!dialog)return;
+            wait.stop();
+            for(auto text:dialog->findChildren<QLabel *>()) {
+                if(text->text()=="按 ESC 退出" && text->buddy()) {
+                    auto sw=qobject_cast<QCheckBox *>(text->buddy());
+                    if(!sw)continue;
+                    const bool value=sw->isChecked();
+                    QTest::mouseClick(text,Qt::LeftButton);toggled=sw->isChecked()!=value;
+                }
+            }
+            for(auto box:dialog->findChildren<QComboBox *>()) {
+                if(!box->isVisible() || !box->property("inlineChoice").toBool())continue;
+                const auto index=box->currentIndex();
+                box->setFocus();QTest::keyClick(box,Qt::Key_End);
+                changed=index!=box->currentIndex();
+                box->showPopup();
+                QCoreApplication::processEvents(QEventLoop::ExcludeUserInputEvents);
+                auto list=box->view();
+                snapshot(dialog,"settings-choices",list->window());
+                const auto top=list->visualRect(box->model()->index(0,0));
+                const auto bottom=list->visualRect(box->model()->index(box->count()-1,0));
+                if(list->viewport()->rect().contains(top) && list->viewport()->rect().contains(bottom) &&
+                   QTest::qWaitForWindowExposed(list->window())) {
+                    // On Windows the popup can finish its selection animation
+                    // after the list view has emitted clicked().
+                    QTest::mouseClick(list->viewport(),Qt::LeftButton,{},top.center());
+                    selected=QTest::qWaitFor([box]{return box->currentIndex()==0;},1200);
+                }
+                box->hidePopup();
+                break;
+            }
+            dialog->reject();
+        });
+        wait.start(65);w.options();QVERIFY(toggled);QVERIFY(changed);QVERIFY(selected);
+        QVERIFY(w.prefs.escapeQuit);QCOMPARE(w.prefs.lastAction,2);
+        w.close();
+    }
+    void converterDropAndZoom() {
+        Converter dialog(nullptr,{fromPath(first)},0,Effects{},true);
+        dialog.show();QVERIFY(QTest::qWaitForWindowExposed(&dialog));
+        auto list=dialog.findChild<QTreeWidget *>("files");
+        auto preview=dialog.findChild<QWidget *>("convertPreview");
+        auto fit=dialog.findChild<QCheckBox *>("previewFit");
+        auto zoom=dialog.findChild<QLabel *>("previewZoom");
+        auto prefix=dialog.findChild<QLineEdit *>("prefix");QVERIFY(list && preview && fit && zoom && prefix);
+        QMimeData files;files.setUrls({QUrl::fromLocalFile(first),QUrl::fromLocalFile(second),QUrl::fromLocalFile(second)});
+        QDragEnterEvent enter({50,50},Qt::CopyAction|Qt::MoveAction,&files,Qt::LeftButton,{});
+        QCoreApplication::sendEvent(&dialog,&enter);QVERIFY(enter.isAccepted());
+        QDropEvent drop({50,50},Qt::CopyAction|Qt::MoveAction,&files,Qt::LeftButton,{});
+        QCoreApplication::sendEvent(&dialog,&drop);
+        QCOMPARE(drop.dropAction(),Qt::CopyAction);QCOMPARE(list->topLevelItemCount(),2);
+        dialog.activateWindow();QTRY_VERIFY(dialog.isActiveWindow());
+        list->setFocus();QTRY_VERIFY(list->hasFocus());
+        list->setCurrentItem(list->topLevelItem(1),0,QItemSelectionModel::ClearAndSelect);
+        QTest::keyClick(list,Qt::Key_Delete);QCOMPARE(list->topLevelItemCount(),1);
+        QVERIFY(QFileInfo::exists(first) && QFileInfo::exists(second));
+        QTRY_VERIFY(preview->accessibleDescription().contains("画面 1"));
+        QTest::mouseDClick(preview,Qt::LeftButton);QVERIFY(fit->isChecked());
+        auto center=preview->rect().center();
+        QWheelEvent wheel(center,preview->mapToGlobal(center),{},{0,120},{},{},Qt::NoScrollPhase,false);
+        QCoreApplication::sendEvent(preview,&wheel);
+        QVERIFY(!fit->isChecked());QVERIFY(!zoom->text().isEmpty());auto percent=zoom->text();
+        prefix->setText("test_");QTRY_VERIFY(preview->accessibleDescription().contains("test_"));
+        QCOMPARE(zoom->text(),percent);
+        dialog.reject();
+    }
     void conversionControls() {
         const auto source=dir.filePath("原始.qoi");
         QFile file(source);QVERIFY(file.open(QIODevice::WriteOnly));
@@ -904,7 +1017,9 @@ private slots:
         QTRY_VERIFY(qApp->activePopupWidget()!=nullptr);
         auto popup=qApp->activePopupWidget();
         QCOMPARE(popup->objectName(),QString("picturePopup"));
+        QCoreApplication::processEvents(QEventLoop::ExcludeUserInputEvents);
         snapshot(popup,"04-picture");
+        snapshot(&w,"04-picture-window",popup);
         auto sharpen=popup->findChild<QRadioButton *>("filter2");
         auto soft=popup->findChild<QRadioButton *>("filter1");
         auto slider=popup->findChild<QSlider *>("sharpness");
@@ -922,6 +1037,7 @@ private slots:
         w.fileMenu->popup(w.mapToGlobal(QPoint(1,55)));
         QTRY_VERIFY(w.fileMenu->isVisible());
         snapshot(w.fileMenu,"04-file");
+        snapshot(&w,"04-file-window",w.fileMenu);
         w.fileMenu->hide();
         w.activateWindow();w.surface()->setFocus();QTRY_VERIFY(w.isActiveWindow());
         w.popBar(false,true);QTest::qWait(150);snapshot(&w,"05-footer");

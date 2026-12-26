@@ -51,6 +51,9 @@ QOI 图片支持浏览、缩略图、另存为和批量转换。按 Ctrl+T 选�
 
 ## 格式和隐私
 
+- Windows 发行版支持 JPEG XR（.jxr、.wdp、.hdp）、DDS、BPG、JPEG XL、JPEG 2000、PCX 和 OpenEXR，可从磁盘或压缩包读取。BPG 和 JPEG XL 可逐帧查看。DDS 显示首张主图，支持常见未压缩像素及 BC1 至 BC5 和 BC7 纹理。上述扩展解码器只读，另存为时请选择 PNG 等输出格式。
+- EXR 读取可显示的平面 RGB 或灰度图像，输出 16 位 SDR。暂不支持深度合成和 EXR 原生 HDR 输出。BPG 不应用 EXIF 方向。
+
 - 设置里的“格式关联”列出本机插件声明的读取和导出格式。Windows 的 HEIF 和相机 RAW 支持取决于本机 WIC 解码器。AVIF 可使用构建时集成的 libavif 或系统解码器。Debian 包使用 Qt 图像插件和 KImageFormats。
 - Windows 发行版可播放动态 AVIF。按 P 暂停或继续播放，用逗号、句号前后逐帧查看。缩略图显示第一帧。Debian 的格式和动画支持取决于已安装的图像插件。
 - Windows 版使用 Qt 6.8 以上版本并集成 libavif 时，带 PQ 或 HLG 标记的 AVIF 会自动映射为 SDR。按 Alt+H 可预览原图，调节曝光与 SDR 参考白。点“应用到当前图片”后，主窗口与另存为将采用当前设置。切换图片时设置重置。批量转换使用默认设置。

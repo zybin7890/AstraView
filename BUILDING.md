@@ -11,9 +11,15 @@ $env:Path = "$env:QT_ROOT\bin;$env:Path"
 $env:QT_PLUGIN_PATH = "$env:QT_ROOT\plugins"
 ./codecs/pro/build-prefix.ps1 -BuildDir ./photo-build -Prefix $env:PHOTO_PREFIX
 ./codecs/exr/build-prefix.ps1 -BuildDir ./exr-build -Prefix $env:EXR_PREFIX
+./codecs/bpg/build-libde265.ps1 -Workspace ./bpg-build -Archive ./codecs/bpg/licenses/libde265-1.1.3.tar.gz
+$env:BPG_PREFIX = (Resolve-Path ./bpg-build/prefix).Path
 $env:ASTRA_EXR_7Z = "C:/Program Files/7-Zip/7z.exe"
-cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release "-DCMAKE_PREFIX_PATH=$env:QT_ROOT" "-DZLIB_ROOT=$env:ZLIB_ROOT" "-DASTRA_AVIF_PREFIX=$env:AVIF_PREFIX" "-DASTRA_PHOTO_PREFIX=$env:PHOTO_PREFIX" "-DASTRA_EXR_PREFIX=$env:EXR_PREFIX" "-DCMAKE_EXE_LINKER_FLAGS_RELEASE=-s" "-DCMAKE_MODULE_LINKER_FLAGS_RELEASE=-s"
+$env:ASTRA_BPG_7Z = $env:ASTRA_EXR_7Z
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release "-DCMAKE_PREFIX_PATH=$env:QT_ROOT" "-DZLIB_ROOT=$env:ZLIB_ROOT" "-DASTRA_AVIF_PREFIX=$env:AVIF_PREFIX" "-DASTRA_PHOTO_PREFIX=$env:PHOTO_PREFIX" "-DASTRA_EXR_PREFIX=$env:EXR_PREFIX" "-DASTRA_BPG_PREFIX=$env:BPG_PREFIX" "-DCMAKE_EXE_LINKER_FLAGS_RELEASE=-s" "-DCMAKE_MODULE_LINKER_FLAGS_RELEASE=-s"
 cmake --build build --parallel 4
+$buildRoot = (Resolve-Path ./build).Path
+$env:QT_PLUGIN_PATH = "$buildRoot;$env:QT_PLUGIN_PATH"
+$env:Path = "$buildRoot;$env:Path"
 ctest --test-dir build --no-tests=error --output-on-failure
 ./packaging/windows.ps1 -Build build -Qt $env:QT_ROOT -Destination dist
 ```
@@ -47,3 +53,6 @@ cmake --install avif-build
 ```
 
 7-Zip、Qt 各 DLL 及插件保留为可替换文件。可参考 [第三方组件清单](THIRD_PARTY.md) 查找相应的源码、许可证和署名。
+
+
+JPEG XR 使用 Windows 自带的 WIC。DDS 插件随 Windows 目标构建。BPG 通过独立的动态库解码，未提供 ASTRA_BPG_PREFIX 时不构建该插件。完整上游源码包随项目提供，版本、许可和重建方式见 [AstraBpg](codecs/bpg/README.md)。

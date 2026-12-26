@@ -94,8 +94,8 @@ void Window::prepareActions() {
     act("wallpaper","设为桌面壁纸…",{},[this]{wallpaper();});
     act("guide","关于",{"F1"},[this]{shortcutGuide();});
     act("quit","退出",{"X"},[this]{close();});
-    act("pinTop","锁定菜单栏",{"\x60"},[this]{prefs.lockTop=!prefs.lockTop;popBar(true,bottomVisible);refreshBars();});
-    act("pinBottom","锁定控制栏",{"Shift+\x60","~"},[this]{prefs.lockBottom=!prefs.lockBottom;popBar(topVisible,true);refreshBars();});
+    act("pinTop","锁定菜单栏",{"\x60"},[this]{prefs.lockTop=!prefs.lockTop;popBar(true,bottomVisible);rearrange();refreshBars();});
+    act("pinBottom","锁定控制栏",{"Shift+\x60","~"},[this]{prefs.lockBottom=!prefs.lockBottom;popBar(topVisible,true);rearrange();refreshBars();});
     act("miniTitle","隐藏顶部菜单时显示文件名",{"Shift+Tab"},[this]{prefs.miniTitle=!prefs.miniTitle;rearrange();});
     act("showAnimation","显示动画信息控制栏",{"Alt+A"},[this]{prefs.animationInfo=!prefs.animationInfo;rearrange();});
     act("framePlay","播放 / 暂停动画",{"P"},[this]{toggleMovie();});

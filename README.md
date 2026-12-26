@@ -30,6 +30,14 @@ Windows 开启 HDR 后，可以在 `Alt+H` 窗口使用 scRGB 原生预览。选
 
 <img src="docs/parameters.png" width="580" alt="查看图片中的提示词和参数">
 
+## 从画集批量导出
+
+按 Ctrl+T，勾选要导出的项目，在左侧调整尺寸和格式。右侧可以预览转换结果。动画导出为静态图片时使用首帧。
+
+Windows 还可以打开 JPEG XR（JXR、WDP、HDP）、DDS 和 BPG。DDS 读取首张主图，支持常见未压缩像素、BC1 至 BC5 和 BC7。动态 BPG 可以暂停和逐帧查看。具体范围见[格式说明](view/README.md)。
+
+<img src="docs/conversion.png" width="810" alt="六页混合格式 CBZ 转为六张 PNG 的完成画面">
+
 ## 安装
 
 Windows 11 x64 可选当前用户安装包或便携 ZIP。便携版请完整解压后再打开 `AstraView.exe`。发行包未做代码签名，可按同一版本的 `SHA256SUMS.txt` 核对文件。
@@ -37,7 +45,7 @@ Windows 11 x64 可选当前用户安装包或便携 ZIP。便携版请完整解�
 Debian 13 amd64 下载 DEB 后，在下载目录运行以下命令。
 
 ```sh
-sudo apt install ./astraview_1.3.0_amd64.deb
+sudo apt install ./astraview_1.4.0_amd64.deb
 ```
 
 开发者可单独构建 [Windows 11 右键菜单扩展](shell/modern/README.md)。该扩展需要签名和额外注册，标准安装程序不会注册这个组件。

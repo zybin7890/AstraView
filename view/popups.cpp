@@ -100,14 +100,14 @@ void Window::filePopup() {
     fileMenu->setMinimumWidth(312);
     fileMenu->setAttribute(Qt::WA_TranslucentBackground,true);
     fileMenu->setStyleSheet(R"(
-        QMenu#filePopup { background:#303030; border:1px solid #484848; border-radius:10px; padding:4px; font-size:12px; }
-        QMenu#filePopup::item { padding:5px 7px 5px 6px; border-radius:5px; min-height:18px; }
+        QMenu#filePopup { background:#303030; border:1px solid #484848; border-radius:10px; padding:4px 0; font-size:12px; }
+        QMenu#filePopup::item { padding:4px 1px 5px 0; border-radius:5px; min-height:18px; }
         QMenu#filePopup::item:selected { background:#484848; }
-        QMenu#filePopup::separator { margin:4px 1px; background:#454545; height:1px; }
+        QMenu#filePopup::separator { margin:3px 5px; background:#454545; height:1px; }
         QMenu#filePopup QToolButton:hover {background:#494949;}
     )");
     auto row=new QWidget;
-    auto l=new QHBoxLayout(row);l->setSpacing(6);l->setContentsMargins(0,1,0,6);
+    auto l=new QHBoxLayout(row);l->setSpacing(6);l->setContentsMargins(4,1,0,3);
     for(const auto &[id,glyph]:QList<QPair<QString,Glyph>>{
             {"open",Glyph::View},{"folder",Glyph::Folder},{"delete",Glyph::Trash},{"rename",Glyph::Rename},
             {"select",Glyph::List},{"print",Glyph::Print},{"settings",Glyph::Settings}}) {
@@ -132,9 +132,12 @@ void Window::filePopup() {
 void Window::displayPopup() {
     refreshActions();popBar(true,false);
     const int w=qMin(400,width()-12),h=qMin(500,height()-70);
-    int buttonCenter=commands->findChild<QToolButton *>("pictureButton")->geometry().center().x();
-    int x=qBound(6,buttonCenter-w/2,width()-w-6);
+    auto trigger=commands->findChild<QToolButton *>("pictureButton");
+    const auto iconCenter=trigger->geometry().center().x()-trigger->iconSize().width()/2-1;
+    int x=qBound(6,iconCenter-w/2,width()-w-6);
     auto popup=new PicturePopup(sheet,QRect(x,63,w,h));
+    trigger->setDown(true);
+    connect(popup,&QObject::destroyed,trigger,[trigger]{trigger->setDown(false);});
     popup->setStyleSheet(R"(
         QWidget#picturePopup { color:white; font-size:12px; }
         QScrollArea,QWidget#inner {background:transparent;border:none;}
@@ -147,8 +150,8 @@ void Window::displayPopup() {
         QComboBox#comicWidth { background:rgba(255,255,255,19); border:0; padding:2px 3px; color:white; font-size:11px; }
         QComboBox#comicWidth:disabled { color:rgba(255,255,255,133); background:transparent; }
         QComboBox#comicWidth:hover { background:rgba(255,255,255,35); }
-        QSlider::groove:horizontal { height:6px; border-radius:3px; background:rgba(255,255,255,36); }
-        QSlider::sub-page:horizontal:disabled { background:rgba(255,255,255,35); border-radius:3px; }
+        QSlider::groove:horizontal { height:6px; border-radius:3px; background:rgba(255,255,255,25); }
+        QSlider::sub-page:horizontal:disabled { background:rgba(255,255,255,16); border-radius:3px; }
         QSlider::handle:horizontal:disabled { background:transparent; }
         QScrollBar:vertical { width:9px; background:transparent; }
         QScrollBar::handle:vertical { background:#c5c5c5; border-radius:3px; min-height:35px; margin:0 1px; }
@@ -158,6 +161,7 @@ void Window::displayPopup() {
     auto close=tool(Glyph::Close,"closePicture","关闭",34);
     connect(close,&QToolButton::clicked,popup,&QWidget::close);header->addWidget(close);l->addLayout(header);
     auto area=new QScrollArea;area->setWidgetResizable(true);area->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    area->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOn);
     auto inner=new QWidget;inner->setObjectName("inner");
     auto list=new QVBoxLayout(inner);list->setContentsMargins(0,0,5,0);list->setSpacing(4);
     area->setWidget(inner);inner->setAutoFillBackground(false);l->addWidget(area,1);
@@ -239,7 +243,7 @@ void Window::displayPopup() {
         b->setCheckable(a->isCheckable());b->setChecked(a->isChecked());
         connect(b,&QToolButton::clicked,popup,[a,popup]{popup->close();a->trigger();});fx->addWidget(b);
     }
-    connect(popup,&QObject::destroyed,this,[this]{chromeTimer.start();canvas->setFocus();});
+    connect(popup,&QObject::destroyed,this,[this]{chromeTimer.start(480);canvas->setFocus();});
     popup->show();popup->raise();
 }
 void Window::openEditor() {
