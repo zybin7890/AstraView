@@ -54,8 +54,8 @@ QString Entry::key() const {
 }
 int Photo::cost() const {
     auto bytes=image.sizeInBytes()+compressed.size()+exif.size()+prompts.bytes();
-#ifdef ASTRA_VIEW_HDR
-    bytes+=hdrSource.sizeInBytes();
+#ifdef ASTRA_VIEW_GAINMAP
+    bytes+=hdrSource.sizeInBytes()+gain.cost(image);
 #endif
     return qMax(1,int(bytes/1024));
 }
@@ -408,7 +408,13 @@ Photo readPhoto(const Entry &entry, bool manageColor, int thumbSide, const Cance
         return out;
     }
 #endif
-    const QByteArray header = thumbSide > 0 ? QByteArray{} : device->peek(512 * 1024);
+    QByteArray header=thumbSide>0?QByteArray{}:device->peek(512*1024);
+#ifdef ASTRA_VIEW_GAINMAP
+    const bool jpeg=!entry.page && signature.startsWith("\xff\xd8");
+    if(jpeg && thumbSide>0 && autoRotate)header=device->peek(64*1024);
+    const bool checkGain=jpeg && (header.contains(QByteArrayView("MPF\0",4)) ||
+                                  header.contains("http://ns.adobe.com/hdr-gain-map/1.0/"));
+#endif
     // Archive members are byte streams. Give name-sensitive handlers (RAW, TGA)
     // the same extension hint that a QFile supplies, while keeping sniffing on.
     auto hint = QFileInfo(entry.label()).suffix().toLower().toLatin1();
@@ -506,6 +512,27 @@ Photo readPhoto(const Entry &entry, bool manageColor, int thumbSide, const Cance
         out.prompts = readPrompts(*device,header);
     }
     if (cancelled(cancel)) return {};
+#ifdef ASTRA_VIEW_GAINMAP
+    QTransform gainTransform;
+    bool rotateBase=false;
+    if(checkGain && autoRotate) {
+        using H=QImageIOHandler;
+        auto orientation=reader.transformation();
+        if(!orientation) {
+            // Qt JPEG concatenates APP1 segments. XMP before Exif can mask the
+            // orientation; read just the primary Exif IFD in that case.
+            constexpr H::Transformation transforms[]={H::TransformationNone,H::TransformationNone,
+                H::TransformationMirror,H::TransformationRotate180,H::TransformationFlip,
+                H::TransformationFlipAndRotate90,H::TransformationRotate90,
+                H::TransformationMirrorAndRotate90,H::TransformationRotate270};
+            orientation=transforms[exifOrientation(header)];
+            rotateBase=bool(orientation);
+        }
+        if(orientation&H::TransformationRotate90)gainTransform.rotate(90);
+        gainTransform.scale(orientation&H::TransformationMirror?-1:1,
+                            orientation&H::TransformationFlip?-1:1);
+    }
+#endif
     out.image = reader.read();
     if(out.image.isNull() && hint=="apng") {
         out.image=pngPoster(device,thumbSide);
@@ -527,7 +554,24 @@ Photo readPhoto(const Entry &entry, bool manageColor, int thumbSide, const Cance
         return out;
     }
 #endif
+#ifdef ASTRA_VIEW_GAINMAP
+    if(rotateBase) {
+        out.image=out.image.transformed(gainTransform);
+        if(out.image.isNull()) {out.error="无法为旋转后的 JPEG 图片分配内存。";return out;}
+    }
+    if(checkGain && !thumbSide) {
+        out.image.setDevicePixelRatio(1.0);
+        out.gain=hdr::readGainMap(*device,header,out.image,gainTransform,cancel.get());
+        if(cancelled(cancel))return {};
+    }
+#endif
     normalizeColor(out,manageColor);
+#ifdef ASTRA_VIEW_GAINMAP
+    if(out.gain.valid()) {
+        out.gain.sdr=out.image;
+        out.meta.emplaceBack("HDR 输入","Ultra HDR JPEG · "+out.gain.description());
+    }
+#endif
     return out;
 }
 

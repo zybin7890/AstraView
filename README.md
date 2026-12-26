@@ -18,7 +18,7 @@
 | 看拍摄信息 | Tab 打开图像信息，Ctrl+Shift+C 复制 |
 | 看生成提示词和参数 | Alt+P 查看，双击参数可复制数值，支持切换 ComfyUI 采样器 |
 | 看动画 | P 暂停或继续，逗号和句号前后逐帧查看 |
-| 看 HDR 照片 | Alt+H 打开显示与图像信息，Windows 可调整 PQ 和 HLG AVIF 的曝光和参考白 |
+| 看 HDR 照片 | Alt+H 对比 Ultra HDR JPEG 的底图和合成图。Windows 还支持 PQ 和 HLG AVIF |
 
 压缩包内的图片通过内存读取。可以打开 PSD、PSB 保存的合成图和 CLIP 内嵌的画布预览。动画按帧播放，转换为静态图片时采用首帧。
 
@@ -29,6 +29,12 @@ Windows 和 Debian 版都可以直接翻看相机 RAW，包括压缩包内的照
 <img src="docs/compact-dng.png" width="660" alt="在窄窗口内将四个 DNG 转成 PNG">
 
 在 F5 的图像处理页可选择跟随显示器的 ICC 配置。Windows 版内置 HEIC 静态照片解码器。两端用 LibRaw 读取相机 RAW，采用相机白平衡，支持关闭自动旋转。遇到未识别的格式，Windows 尝试本机 WIC，Debian 尝试 Qt 图像插件和 KImageFormats。部分 RAR、CBR 需要另装 7zip-rar。主窗口使用 SDR 显示。
+
+## 查看 Ultra HDR JPEG
+
+按 Alt+H 打开预览，切换「合成增益图」看高光和暗部的变化。可调整曝光和参考白，应用后另存为 SDR 图片。平时浏览、缩略图和批量转换使用原始底图。支持 SDR 底图搭配 ISO 21496-1 或 Adobe XMP 增益图，暂不处理 Apple 专有增益图和 HDR 底图。
+
+![在 SDR 预览中调节曝光与参考白](docs/gainmap.png)
 
 Windows 开启 HDR 后，可以在 `Alt+H` 窗口使用 scRGB 原生预览。选「应用到当前图片」可让主窗口与另存为采用当前的 SDR 色调映射。换图时自动恢复默认值。
 
@@ -53,7 +59,7 @@ Windows 11 x64 可选当前用户安装包或便携 ZIP。便携版请完整解�
 Debian 13 amd64 下载 DEB 后，在下载目录运行以下命令。
 
 ```sh
-sudo apt install ./astraview_1.7.0_amd64.deb
+sudo apt install ./astraview_1.8.0_amd64.deb
 ```
 
 请启用 Debian 13 安全更新源。BPG 解码使用系统的 libde265-0 1.1.3-0+deb13u1 或更新版本，JPEG XR 使用 libjxr0t64，相机 RAW 使用 libraw23t64 0.21.4-2+deb13u1 或更新版本。

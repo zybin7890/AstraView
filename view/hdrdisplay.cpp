@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-MIT-NC-No-Rust
 #include "hdrdisplay.h"
 #include <QColorSpace>
+#include <QVector>
 #include <windows.h>
 #include <d3d11.h>
 #include <dxgi1_6.h>
@@ -12,6 +13,32 @@ namespace {
 using Microsoft::WRL::ComPtr;
 constexpr auto scRgb=DXGI_COLOR_SPACE_RGB_FULL_G10_NONE_P709;
 constexpr auto fp16=DXGI_FORMAT_R16G16B16A16_FLOAT;
+
+// scRGB uses a fixed 80 cd/m² unit. The user's SDR content brightness on an
+// HDR desktop can differ, so obtain the white level for this specific output.
+float sdrWhiteFor(const WCHAR *device) {
+    UINT32 pathCount=0,modeCount=0;
+    if(GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS,&pathCount,&modeCount)!=ERROR_SUCCESS)
+        return 0;
+    QVector<DISPLAYCONFIG_PATH_INFO> paths(pathCount);
+    QVector<DISPLAYCONFIG_MODE_INFO> modes(modeCount);
+    if(QueryDisplayConfig(QDC_ONLY_ACTIVE_PATHS,&pathCount,paths.data(),&modeCount,modes.data(),nullptr)
+       !=ERROR_SUCCESS)return 0;
+    for(UINT32 i=0;i<pathCount;++i) {
+        const auto &path=paths.at(i);
+        DISPLAYCONFIG_SOURCE_DEVICE_NAME source{};
+        source.header={DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME,sizeof(source),
+                       path.sourceInfo.adapterId,path.sourceInfo.id};
+        if(DisplayConfigGetDeviceInfo(&source.header)!=ERROR_SUCCESS ||
+           lstrcmpiW(source.viewGdiDeviceName,device)!=0)continue;
+        DISPLAYCONFIG_SDR_WHITE_LEVEL white{};
+        white.header={DISPLAYCONFIG_DEVICE_INFO_GET_SDR_WHITE_LEVEL,sizeof(white),
+                      path.targetInfo.adapterId,path.targetInfo.id};
+        if(DisplayConfigGetDeviceInfo(&white.header)==ERROR_SUCCESS)
+            return white.SDRWhiteLevel*.08f;
+    }
+    return 0;
+}
 
 Display outputFor(HWND window,ComPtr<IDXGIAdapter1> *selected=nullptr) {
     Display result;
@@ -34,6 +61,7 @@ Display outputFor(HWND window,ComPtr<IDXGIAdapter1> *selected=nullptr) {
             result.bits=int(desc.BitsPerColor);
             result.peak=desc.MaxLuminance;
             result.fullFrame=desc.MaxFullFrameLuminance;
+            if(result.active && !selected)result.sdrWhite=sdrWhiteFor(desc.DeviceName);
             if(selected)*selected=adapter;
             return result;
         }

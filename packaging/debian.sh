@@ -43,7 +43,7 @@ build=${BUILD_DIR:-"$staging/build"}
 mkdir -p -- "$build"
 build=$(realpath -- "$build")
 cmake -S "$src" -B "$build" -G Ninja -DASTRA_APPS=view -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON
-nice -n 10 cmake --build "$build" --target AstraView astra_view_test astra_view_prompt_test \
+nice -n 10 cmake --build "$build" --target AstraView astra_view_test astra_view_prompt_test astra_view_gainmap_test \
     astra_view_bpg_test astra_view_linux_test astra_view_jxr_test astra_view_raw_test --parallel 1
 if [[ -z ${DISPLAY:-} && -z ${WAYLAND_DISPLAY:-} && -z ${QT_QPA_PLATFORM:-} ]]; then
     export QT_QPA_PLATFORM=offscreen
@@ -51,7 +51,7 @@ fi
 export ASTRA_VIEW_ICON="$src/art/view.png"
 ASTRA_BPG_7Z=$(command -v 7zz || command -v 7z)
 export ASTRA_BPG_7Z
-ctest --test-dir "$build" -R '^view_(workflows|prompts|bpg|linux_rasters|jxr|camera_raw)$' -j1 --no-tests=error --output-on-failure --verbose
+ctest --test-dir "$build" -R '^view_(workflows|prompts|gainmap|bpg|linux_rasters|jxr|camera_raw)$' -j1 --no-tests=error --output-on-failure --verbose
 
 cd "$staging"
 pkg="$staging/package"

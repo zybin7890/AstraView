@@ -9,7 +9,7 @@ struct Display {
     quintptr monitor=0;
     bool known=false,active=false;
     int bits=0;
-    float peak=0,fullFrame=0;
+    float peak=0,fullFrame=0,sdrWhite=0;
 };
 Display displayFor(WId id);
 

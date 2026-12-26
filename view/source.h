@@ -8,7 +8,8 @@
 #include <atomic>
 #include <memory>
 #include "prompt.h"
-#ifdef ASTRA_VIEW_HDR
+#ifdef ASTRA_VIEW_GAINMAP
+#include "gainmap.h"
 #include "hdr.h"
 #endif
 
@@ -56,7 +57,8 @@ struct Collection {
 using Details = QList<QPair<QString, QString>>;
 struct Photo {
     QImage image;
-#ifdef ASTRA_VIEW_HDR
+#ifdef ASTRA_VIEW_GAINMAP
+    hdr::GainMap gain;
     QImage hdrSource;
     hdr::Mapping mapping;
 #endif
@@ -82,6 +84,7 @@ Collection scan(const QStringList &paths, bool recursive = false, const Cancel &
 Photo readPhoto(const Entry &, bool manageColor = true, int thumbSide = 0, const Cancel &cancel = {}, bool autoRotate = true);
 Details readExif(const QByteArray &header);
 QByteArray exifPayload(const QByteArray &header);
+int exifOrientation(QByteArrayView header);
 QByteArray mergeExif(const QByteArray &encoded,const QByteArray &exif,const QSize &size);
 
 } // namespace view

@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: LicenseRef-MIT-NC-No-Rust
 #include "hdr.h"
+#include "gainmap.h"
 #include <QColorSpace>
+#include <QColorTransform>
+#include <QtGui/qrgbafloat.h>
 #include <QtCore/qfloat16.h>
 #include <algorithm>
 #include <array>
@@ -59,6 +62,10 @@ struct Tables {
         return srgb[std::min(65535,int(x*65535.f+.5f))];
     }
 };
+const Tables &tables() {
+    static const Tables value;
+    return value;
+}
 float luminance(Rgb c) {
     return c.r*.212639f+c.g*.715169f+c.b*.072192f;
 }
@@ -94,7 +101,7 @@ QString description(const QImage &encoded) {
 }
 QImage convert(const QImage &encoded,Mapping options,Output target,const std::atomic_bool *cancel) {
     if(!supported(encoded) || (cancel && cancel->load(std::memory_order_relaxed)))return {};
-    static const Tables tables;
+    const auto &tables=hdr::tables();
     auto cs=encoded.colorSpace();
     const bool pq=cs.transferFunction()==Transfer::St2084;
     const auto &linear=pq?tables.pq:tables.hlg;
@@ -133,5 +140,120 @@ QImage convert(const QImage &encoded,Mapping options,Output target,const std::at
         }
     }
     return image;
+}
+
+namespace {
+struct FilterLocation {
+    int first,second;
+    float fraction;
+};
+FilterLocation location(int i,int dstSize,int sourceSize) {
+    const float pos=std::clamp(float((i+.5)*sourceSize/dstSize-.5),0.f,float(sourceSize-1));
+    const int first=int(pos);
+    return {first,std::min(first+1,sourceSize-1),pos-first};
+}
+Matrix linearMatrix(const QColorSpace &src,const QColorSpace &dst) {
+    if(src==dst)return {{{1,0,0},{0,1,0},{0,0,1}}};
+    const auto t=src.transformationToColorSpace(dst);
+    // Both spaces are linear, so the images of the three basis vectors form the matrix.
+    const auto r=t.map(QRgbaFloat32{1,0,0,1});
+    const auto g=t.map(QRgbaFloat32{0,1,0,1});
+    const auto b=t.map(QRgbaFloat32{0,0,1,1});
+    return {{{r.r,g.r,b.r},{r.g,g.g,b.g},{r.b,g.b,b.b}}};
+}
+float multiplier(float code,const GainMap::Channel &c,float weight) {
+    const float sample=code*(1.f/255.f);
+    const float recovery=c.gamma==1.f?sample:std::pow(sample,1.f/c.gamma);
+    return std::exp2((c.minimum+(c.maximum-c.minimum)*recovery)*weight);
+}
+} // namespace
+
+QImage compose(const GainMap &gain,Mapping options,Output target,
+               const std::atomic_bool *cancel,float whiteNits,float peakNits) {
+    const auto stopped=[&]{return cancel && cancel->load(std::memory_order_relaxed);};
+    if(!gain.valid() || gain.base.isNull() || stopped())return {};
+    const bool native=target==Output::ScRgb;
+    if(!options.useGainMap)return native?QImage{}:gain.sdr;
+
+    const auto &map=gain.samples;
+    const bool mono=map.format()==QImage::Format_Grayscale8;
+    const bool uniform=mono && gain.channels[0]==gain.channels[1] && gain.channels[0]==gain.channels[2];
+    const auto base=gain.base.convertToFormat(QImage::Format_RGB32);
+    if(base.isNull() || (!mono && map.format()!=QImage::Format_RGB32))return {};
+    const auto color=base.colorSpace().isValid()?base.colorSpace():QColorSpace(QColorSpace::SRgb);
+    const auto linear=color.withTransferFunction(Transfer::Linear);
+    // XMP applies gains in the primary's linear color space. ISO may explicitly name
+    // the alternate primaries through the auxiliary JPEG's embedded ICC profile.
+    const auto working=!gain.useBaseColor && map.colorSpace().isValid()?
+        map.colorSpace().withTransferFunction(Transfer::Linear):linear;
+    if(!linear.isValid() || !working.isValid())return {};
+    const auto toWorking=linearMatrix(linear,working);
+    const auto toScreen=linearMatrix(working,QColorSpace::SRgbLinear);
+    const auto decode=color.transformationToColorSpace(linear);
+    std::array<QRgbaFloat32,256> table;
+    for(int i=0;i<256;++i) {
+        const auto t=i/255.f;
+        table[i]=decode.map(QRgbaFloat32{t,t,t,1});
+    }
+
+    // Full reconstruction for the SDR proof. Native output adapts to the Windows
+    // display's current headroom before the user's optional exposure adjustment.
+    if(!native || !(whiteNits>0))whiteNits=203;
+    float weight=1;
+    if(native && peakNits>0) {
+        const auto stops=std::log2(std::max(1.f,peakNits/whiteNits));
+        weight=std::clamp((stops-gain.capacityMin)/(gain.capacityMax-gain.capacityMin),0.f,1.f);
+    }
+    const auto exposure=std::exp2(.1f*float(std::clamp(options.exposureTenths,-30,30)));
+    const auto scale=whiteNits*exposure/(native?80.f:float(std::clamp(options.referenceWhite,80,400)));
+    const auto *encoder=native?nullptr:&tables();
+    QImage result(base.size(),native?QImage::Format_RGBA16FPx4:QImage::Format_RGBA64);
+    if(result.isNull())return {};
+    result.setColorSpace(native?QColorSpace::SRgbLinear:QColorSpace::SRgb);
+    QVector<FilterLocation> columns(base.width());
+    for(int x=0;x<base.width();++x)columns[x]=location(x,base.width(),map.width());
+    const auto &params=gain.channels;
+    for(int y=0;y<base.height();++y) {
+        if(stopped())return {};
+        const auto row=location(y,base.height(),map.height());
+        const auto top=map.constScanLine(row.first),bottom=map.constScanLine(row.second);
+        auto input=reinterpret_cast<const QRgb *>(base.constScanLine(y));
+        auto output=result.scanLine(y);
+        for(int x=0;x<base.width();++x) {
+            const auto col=columns.at(x);
+            auto sample=[&](int channel) {
+                auto horizontal=[&](const uchar *p) {
+                    auto read=[&](int pos) {
+                        if(mono)return int(p[pos]);
+                        const auto pixel=reinterpret_cast<const QRgb *>(p)[pos];
+                        return channel==0?qRed(pixel):channel==1?qGreen(pixel):qBlue(pixel);
+                    };
+                    const auto a=read(col.first);
+                    return a+(read(col.second)-a)*col.fraction;
+                };
+                const auto a=horizontal(top);
+                return a+(horizontal(bottom)-a)*row.fraction;
+            };
+            const auto code=input[x];
+            auto v=toWorking.transform({table[qRed(code)].r,table[qGreen(code)].g,table[qBlue(code)].b});
+            const float red=multiplier(sample(0),params[0],weight);
+            auto apply=[&](float value,int i) {
+                const auto &p=params[i];
+                const auto factor=uniform || i==0?red:multiplier(sample(i),p,weight);
+                return (value+p.sdrOffset)*factor-p.hdrOffset;
+            };
+            v=toScreen.transform({apply(v.r,0),apply(v.g,1),apply(v.b,2)});
+            if(native) {
+                auto dest=reinterpret_cast<qfloat16 *>(output)+4*x;
+                auto fp=[&](float value){return qfloat16(std::clamp(value*scale,-65504.f,65504.f));};
+                dest[0]=fp(v.r);dest[1]=fp(v.g);dest[2]=fp(v.b);dest[3]=qfloat16(1.f);
+            } else {
+                const auto m=mapSdr(v,luminance(v),scale);
+                reinterpret_cast<QRgba64 *>(output)[x]=QRgba64::fromRgba64(
+                    encoder->encode(m.r),encoder->encode(m.g),encoder->encode(m.b),65535);
+            }
+        }
+    }
+    return result;
 }
 } // namespace view::hdr

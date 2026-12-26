@@ -120,6 +120,21 @@ class Tiff {
     }
 public:
     explicit Tiff(Bytes data) : bytes(data), le(data.startsWith("II")) {}
+    int orientation() const {
+        if((!le && !bytes.startsWith("MM")) || at<quint16>(2)!=42)return 0;
+        const Offset dir=at<quint32>(4);
+        if(dir<8 || dir>bytes.size()-2)return 0;
+        const int count=at<quint16>(dir);
+        if(count>1024 || dir+2+count*12>bytes.size())return 0;
+        for(int i=0;i<count;++i) {
+            const Offset tag=dir+2+i*12;
+            if(at<quint16>(tag)==0x0112 && at<quint16>(tag+2)==3 && at<quint32>(tag+4)==1) {
+                const int value=at<quint16>(tag+8);
+                return value>=1 && value<=8?value:0;
+            }
+        }
+        return 0;
+    }
     Details details(QString *comment=nullptr) const {
         if (bytes.size() < 8 || (!le && !bytes.startsWith("MM")) || at<quint16>(2) != 42) return {};
         Details result;
@@ -131,6 +146,9 @@ public:
 } // namespace
 Details readExif(const QByteArray &header) {
     return Tiff(tiffHeader(header)).details();
+}
+int exifOrientation(QByteArrayView header) {
+    return Tiff(tiffHeader(header)).orientation();
 }
 QString promptComment(QByteArrayView tiff) {
     QString value;
