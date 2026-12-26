@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
+  <mime-type type="image/bpg">
+    <comment>BPG image</comment>
+    <comment xml:lang="zh_CN">BPG 图像</comment>
+    <glob pattern="*.bpg"/>
+    <magic priority="50">
+      <match type="string" value="BPG\xfb" offset="0"/>
+    </magic>
+  </mime-type>
+</mime-info>

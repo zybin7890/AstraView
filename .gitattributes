@@ -8,4 +8,7 @@
 *.dds binary
 *.jxr binary
 *.bpg binary
+*.heic binary
+*.heif binary
+*.hif binary
 *.gz binary

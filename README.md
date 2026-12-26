@@ -24,17 +24,21 @@
 
 支持播放 APNG，也能直接查看及转换 QOI。Windows 版内含 AVIF、JPEG XL、JPEG 2000、PCX 和 OpenEXR 解码器，支持播放动态 AVIF 和动态 JPEG XL。EXR 读取平面 RGB 或灰度图像，输出 16 位 SDR。
 
-在 F5 的图像处理页可选择跟随显示器的 ICC 配置。Windows 版的 HEIC 和相机 RAW 支持取决于系统已有的 WIC 扩展。Debian 使用 Qt 图像插件和 KImageFormats。部分 RAR、CBR 需要另装 7zip-rar。主窗口使用 SDR 显示。
+在 F5 的图像处理页可选择跟随显示器的 ICC 配置。Windows 版内置 HEIC 静态照片解码器。相机 RAW 依赖本机 WIC 扩展。Debian 使用 Qt 图像插件和 KImageFormats。部分 RAR、CBR 需要另装 7zip-rar。主窗口使用 SDR 显示。
 
 Windows 开启 HDR 后，可以在 `Alt+H` 窗口使用 scRGB 原生预览。选「应用到当前图片」可让主窗口与另存为采用当前的 SDR 色调映射。换图时自动恢复默认值。
 
 <img src="docs/parameters.png" width="580" alt="查看图片中的提示词和参数">
 
+## 打开手机照片
+
+Windows 发行版可直接读取 HEIC、HEIF 和 HIF 中的 HEVC 静态主图。按 Tab 看 Exif，按 Ctrl+T 选择导出格式。旋转、镜像及分块会在读取时处理。暂不支持实况视频、景深、增益图合成和 HEIC 写出。
+
 ## 从画集批量导出
 
 按 Ctrl+T，勾选要导出的项目，在左侧调整尺寸和格式。右侧可以预览转换结果。动画导出为静态图片时使用首帧。
 
-Windows 还可以打开 JPEG XR（JXR、WDP、HDP）、DDS 和 BPG。DDS 读取首张主图，支持常见未压缩像素、BC1 至 BC5 和 BC7。动态 BPG 可以暂停和逐帧查看。具体范围见[格式说明](view/README.md)。
+Windows 和 Debian 均可打开 JPEG XR（JXR、WDP、HDP）、DDS 和 BPG。DDS 读取首张主图，支持常见未压缩像素、BC1 至 BC5 和 BC7。动态 BPG 可以暂停和逐帧查看。具体范围见[格式说明](view/README.md)。
 
 <img src="docs/conversion.png" width="810" alt="六页混合格式 CBZ 转为六张 PNG 的完成画面">
 
@@ -45,8 +49,10 @@ Windows 11 x64 可选当前用户安装包或便携 ZIP。便携版请完整解�
 Debian 13 amd64 下载 DEB 后，在下载目录运行以下命令。
 
 ```sh
-sudo apt install ./astraview_1.4.0_amd64.deb
+sudo apt install ./astraview_1.5.0_amd64.deb
 ```
+
+请启用 Debian 13 安全更新源。BPG 解码使用系统的 libde265-0 1.1.3-0+deb13u1 或更新版本，JPEG XR 使用 libjxr0t64。
 
 开发者可单独构建 [Windows 11 右键菜单扩展](shell/modern/README.md)。该扩展需要签名和额外注册，标准安装程序不会注册这个组件。
 

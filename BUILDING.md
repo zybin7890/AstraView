@@ -13,9 +13,11 @@ $env:QT_PLUGIN_PATH = "$env:QT_ROOT\plugins"
 ./codecs/exr/build-prefix.ps1 -BuildDir ./exr-build -Prefix $env:EXR_PREFIX
 ./codecs/bpg/build-libde265.ps1 -Workspace ./bpg-build -Archive ./codecs/bpg/licenses/libde265-1.1.3.tar.gz
 $env:BPG_PREFIX = (Resolve-Path ./bpg-build/prefix).Path
+./codecs/heif/build-libheif.ps1 -De265Prefix $env:BPG_PREFIX -Workspace ./heif-build
+$env:HEIF_PREFIX = (Resolve-Path ./heif-build/prefix).Path
 $env:ASTRA_EXR_7Z = "C:/Program Files/7-Zip/7z.exe"
 $env:ASTRA_BPG_7Z = $env:ASTRA_EXR_7Z
-cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release "-DCMAKE_PREFIX_PATH=$env:QT_ROOT" "-DZLIB_ROOT=$env:ZLIB_ROOT" "-DASTRA_AVIF_PREFIX=$env:AVIF_PREFIX" "-DASTRA_PHOTO_PREFIX=$env:PHOTO_PREFIX" "-DASTRA_EXR_PREFIX=$env:EXR_PREFIX" "-DASTRA_BPG_PREFIX=$env:BPG_PREFIX" "-DCMAKE_EXE_LINKER_FLAGS_RELEASE=-s" "-DCMAKE_MODULE_LINKER_FLAGS_RELEASE=-s"
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release "-DCMAKE_PREFIX_PATH=$env:QT_ROOT" "-DZLIB_ROOT=$env:ZLIB_ROOT" "-DASTRA_AVIF_PREFIX=$env:AVIF_PREFIX" "-DASTRA_PHOTO_PREFIX=$env:PHOTO_PREFIX" "-DASTRA_EXR_PREFIX=$env:EXR_PREFIX" "-DASTRA_BPG_PREFIX=$env:BPG_PREFIX" "-DASTRA_HEIF_PREFIX=$env:HEIF_PREFIX" "-DCMAKE_EXE_LINKER_FLAGS_RELEASE=-s" "-DCMAKE_MODULE_LINKER_FLAGS_RELEASE=-s"
 cmake --build build --parallel 4
 $buildRoot = (Resolve-Path ./build).Path
 $env:QT_PLUGIN_PATH = "$buildRoot;$env:QT_PLUGIN_PATH"
@@ -29,13 +31,17 @@ ctest --test-dir build --no-tests=error --output-on-failure
 ## Debian 13 amd64
 
 ```sh
-sudo apt install build-essential cmake ninja-build qt6-base-dev qt6-base-dev-tools qt6-qpa-plugins dpkg-dev desktop-file-utils 7zip zlib1g-dev libsqlite3-0 qt6-image-formats-plugins kimageformat6-plugins libqt6svg6
+sudo apt install build-essential cmake ninja-build qt6-base-dev qt6-base-dev-tools qt6-qpa-plugins dpkg-dev desktop-file-utils pkg-config shared-mime-info libjxr-dev libde265-dev 7zip zlib1g-dev libsqlite3-0 qt6-image-formats-plugins kimageformat6-plugins libqt6svg6
 bash packaging/debian.sh
 ```
+
+BPG 需要安全更新源提供的 libde265-dev 1.1.3 或更新版本。JPEG XR 需要 libjxr-dev 1.2 或更新版本。应用动态链接系统库。
 
 脚本会编译、运行测试并检查软件包。成品在 dist 目录内。指定 `BUILD_DIR` 可以复用之前的 Ninja 构建目录。系统 GCC 14 使用 `-std=c++2c`。
 
 ## Windows 图像解码器
+
+HEIF_PREFIX 使用 libheif 1.23.7 的动态库和头文件。脚本从仓库附带的源码构建，BPG 与 HEIF 共用一份可替换的 libde265。未配置时 HEIC 将使用 WIC。
 
 配置前，给 AVIF_PREFIX、PHOTO_PREFIX 和 EXR_PREFIX 分别指定绝对路径。PHOTO_PREFIX 用于 JPEG XL、JPEG 2000，EXR_PREFIX 用于 [OpenEXR](codecs/exr/README.md)。首次构建使用上方脚本准备各自的静态依赖，已有相同前缀时可以跳过。ASTRA_EXR_7Z 指向实际安装的 7z.exe，用于压缩包内图像读取测试。
 

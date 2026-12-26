@@ -23,3 +23,7 @@ The optional Windows photo plugin uses [libjxl 0.13.0](https://github.com/libjxl
 The Windows EXR plugin uses [OpenEXRCore 3.5.5](https://github.com/AcademySoftwareFoundation/openexr/releases/tag/v3.5.5), Imath, libdeflate, Zstandard and OpenJPH. See codecs/exr/licenses or licenses/AstraExr for their individual copyright, license and patent notices.
 
 The optional BPG reader uses an unmodified, replaceable [libde265 1.1.3](https://github.com/strukturag/libde265/releases/tag/v1.1.3) DLL under LGPL-3.0-or-later. The binary package's licenses/AstraBpg directory includes its source, license and build instructions. Replacing this library and debugging those changes are permitted under its own license.
+
+The optional Windows HEIC reader uses a replaceable [libheif 1.23.7](https://packages.debian.org/source/sid/libheif) DLL under LGPL-3.0-or-later with the same libde265 DLL as BPG. The package includes its unmodified source, copyright notices, license texts and offline rebuild instructions in licenses/AstraHeif. You may replace these libraries and reverse engineer the application to debug such changes.
+
+On Debian the JPEG XR reader links the system [jxrlib](https://github.com/4creators/jxrlib) maintained by Debian (Microsoft Corp., BSD-2-Clause). The BPG reader links the system libde265. See /usr/share/doc/libjxr0t64/copyright and /usr/share/doc/libde265-0/copyright for their respective notices and terms.

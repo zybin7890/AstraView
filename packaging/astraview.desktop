@@ -15,5 +15,5 @@ Keywords=photo;image;viewer;comic;animation;convert;
 Keywords[zh_CN]=看图;图片;照片;漫画;动图;转换;
 StartupNotify=true
 StartupWMClass=AstraView
-MimeType=image/png;image/apng;image/qoi;image/jpeg;image/gif;image/bmp;image/webp;image/tiff;image/svg+xml;image/svg+xml-compressed;image/vnd.microsoft.icon;image/x-tga;image/heif;image/heic;image/avif;image/jxl;image/jp2;image/x-exr;image/vnd.zbrush.pcx;image/x-adobe-dng;image/x-canon-cr2;image/x-nikon-nef;image/x-sony-arw;image/vnd.adobe.photoshop;image/x-xcf;application/x-krita;image/openraster;application/vnd.comicbook+zip;application/vnd.comicbook-rar;application/x-cb7;application/x-cbt;application/zip;application/x-7z-compressed;application/vnd.rar;application/x-tar;
+MimeType=image/png;image/apng;image/qoi;image/x-dds;image/bpg;image/jxr;image/jpeg;image/gif;image/bmp;image/webp;image/tiff;image/svg+xml;image/svg+xml-compressed;image/vnd.microsoft.icon;image/x-tga;image/heif;image/heic;image/avif;image/jxl;image/jp2;image/x-exr;image/vnd.zbrush.pcx;image/x-adobe-dng;image/x-canon-cr2;image/x-nikon-nef;image/x-sony-arw;image/vnd.adobe.photoshop;image/x-xcf;application/x-krita;image/openraster;application/vnd.comicbook+zip;application/vnd.comicbook-rar;application/x-cb7;application/x-cbt;application/zip;application/x-7z-compressed;application/vnd.rar;application/x-tar;
 

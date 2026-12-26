@@ -18,6 +18,11 @@
 #include <algorithm>
 
 Q_IMPORT_PLUGIN(AstraRasterFormats)
+#ifdef Q_OS_LINUX
+#include "../codecs/dds.h"
+Q_IMPORT_PLUGIN(AstraBpgPlugin)
+Q_IMPORT_PLUGIN(AstraJxrPlugin)
+#endif
 
 namespace view {
 ArchivePassword::ArchivePassword(const QString &value) : bytes(value.toUtf8()) {
@@ -84,6 +89,9 @@ QStringList imageExtensions() {
         if (out.contains("tiff")) out << "tif";
         if (out.contains("heif")) out << "heic";
         if (out.contains("png")) out << "apng";
+#ifdef Q_OS_LINUX
+        out << "dds";
+#endif
         out << "psd" << "psb" << "clip";
         out.removeDuplicates();
         out.sort();
@@ -371,14 +379,40 @@ Photo readPhoto(const Entry &entry, bool manageColor, int thumbSide, const Cance
         normalizeColor(out,manageColor);
         return out;
     }
+#ifdef Q_OS_LINUX
+    // KImageFormats also advertises DDS, but may truncate RGB565 or reject
+    // BC7. Use one decoder for ordinary files and in-memory archive members.
+    if(signature.startsWith("DDS ")) {
+        out.format="DDS";
+        const qint64 length=device->size();
+        if(length<128 || length>(256LL<<20)) {
+            out.error="DDS 文件头不完整或文件超过 256 MiB。";return out;
+        }
+        const auto data=entry.inArchive()?stream.data():device->read(length);
+        if(cancelled(cancel))return {};
+        Dds dds;
+        if(data.size()!=length || dds.parse(data).isEmpty() || !dds.read(data,out.image)) {
+            out.error="DDS 图片损坏、格式不支持或无法分配图像内存。";return out;
+        }
+        if(thumbSide>0 && qMax(out.image.width(),out.image.height())>thumbSide)
+            out.image=out.image.scaled(thumbSide,thumbSide,Qt::KeepAspectRatio,Qt::SmoothTransformation);
+        normalizeColor(out,manageColor);
+        return out;
+    }
+#endif
     const QByteArray header = thumbSide > 0 ? QByteArray{} : device->peek(512 * 1024);
     // Archive members are byte streams. Give name-sensitive handlers (RAW, TGA)
     // the same extension hint that a QFile supplies, while keeping sniffing on.
     auto hint = QFileInfo(entry.label()).suffix().toLower().toLatin1();
+#ifdef Q_OS_LINUX
+    if(signature.startsWith("BPG\xfb"))hint="bpg";
+#endif
     // Qt's built-in PNG handler takes precedence for the .png suffix. Only
     // redirect real animation streams, without touching static PNG metadata.
     if(signature==pngSignature)
         hint=hasAnimationControl(device)?QByteArray("apng"):QByteArray("png");
+    // HEIF metadata may live outside the header, in a separate Exif item.
+    if(!thumbSide && signature.mid(4)=="ftyp")device->setProperty("astraHeifExif",QByteArray{});
     QImageReader reader(device,hint);
     reader.setAutoTransform(autoRotate);
     if (!reader.canRead()) {
@@ -414,6 +448,10 @@ Photo readPhoto(const Entry &entry, bool manageColor, int thumbSide, const Cance
         if (out.animated && entry.inArchive()) out.compressed = stream.data();
         out.meta = readExif(header);
         out.exif = exifPayload(header);
+        if(auto tiff=device->property("astraHeifExif").toByteArray();!tiff.isEmpty()) {
+            out.exif=std::move(tiff);
+            out.meta=readExif(out.exif);
+        }
         out.prompts = readPrompts(*device,header);
     }
     if (cancelled(cancel)) return {};

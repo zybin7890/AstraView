@@ -1,0 +1,156 @@
+// SPDX-License-Identifier: LicenseRef-MIT-NC-No-Rust
+#include "window.h"
+#include "design.h"
+#include <QBuffer>
+#include <QColorSpace>
+#include <QDir>
+#include <QImageReader>
+#include <QProcess>
+#include <QTemporaryDir>
+#include <QTest>
+#include <QtEndian>
+
+namespace view {
+namespace {
+// Original cards in raster order. Check the four quadrants far from edges
+// to allow for the chroma filtering of independently encoded 4:2:0 tiles.
+void check(const QImage &img,QSize size,int order=1234) {
+    QCOMPARE(img.size(),size);
+    const QColor colors[]={{220,36,32},{20,208,42},{35,54,215},{220,194,42}};
+    for(int i=3;i>=0;--i,order/=10) {
+        auto expected=colors[order%10-1];
+        auto actual=img.pixelColor(img.width()*(i%2?3:1)/4,img.height()*(i/2?3:1)/4);
+        QVERIFY(qAbs(actual.red()-expected.red())<=4);
+        QVERIFY(qAbs(actual.green()-expected.green())<=4);
+        QVERIFY(qAbs(actual.blue()-expected.blue())<=4);
+        QCOMPARE(actual.alpha(),255);
+    }
+}
+}
+
+class HeifTest final : public QObject {
+    Q_OBJECT
+    QTemporaryDir dir;
+    QString cards;
+    void pipeline(const QString &path,bool archive) {
+        auto c=scan({path});
+        QVERIFY2(c.error.isEmpty(),qPrintable(c.error));
+        QCOMPARE(c.entries.size(),5);
+        Conversion cfg;cfg.destination=dir.filePath("out");cfg.format="auto";
+        cfg.preserveExif=true;cfg.manageColor=false;
+        for(auto &entry:c.entries) {
+            auto name=entry.label();
+            qInfo()<<name<<archive;
+            QCOMPARE(entry.inArchive(),archive);
+            QVERIFY(supported(name));
+            const bool grid=name.contains("grid"),portrait=name.contains("exif");
+            const int order=grid||portrait?3142:name.contains("mirror")?2143:1234;
+            const QSize size=grid?QSize(120,184):portrait?QSize(96,160):QSize(160,96);
+            auto photo=readPhoto(entry,false);
+            QVERIFY2(photo.error.isEmpty(),qPrintable(photo.error));
+            QCOMPARE(photo.frames,1);QVERIFY(!photo.animated);
+            check(photo.image,size,order);
+            QVERIFY(photo.meta.contains({"制造商","AstraCard"}));
+            QCOMPARE(photo.exif.size(),48);
+            if(name.contains("ten")) {
+                QCOMPARE(photo.image.colorSpace(),QColorSpace(QColorSpace::DisplayP3));
+                auto managed=readPhoto(entry,true);
+                QCOMPARE(managed.image.colorSpace(),QColorSpace(QColorSpace::SRgb));
+                QCOMPARE(managed.image,photo.image.convertedToColorSpace(QColorSpace::SRgb));
+            }
+            if(name.contains("single"))QVERIFY(photo.image.colorSpace().description().contains("sRGB"));
+            auto raw=readPhoto(entry,false,0,{},false);
+            check(raw.image,grid?QSize(184,120):QSize(160,96));
+            auto thumb=readPhoto(entry,false,40);
+            check(thumb.image,size.scaled(40,40,Qt::KeepAspectRatio),order);
+            auto preview=previewOne(entry,cfg);
+            QVERIFY2(preview.error.isEmpty(),qPrintable(preview.error));
+            check(preview.image,size,order);
+            auto png=convertOne(entry,cfg);
+            QVERIFY2(png.error.isEmpty(),qPrintable(png.error));
+            QVERIFY(png.path.endsWith(".png"));check(QImage(png.path),size,order);
+            QFile file(png.path);QVERIFY(file.open(QIODevice::ReadOnly));
+            auto encoded=file.readAll();
+            QVERIFY(readExif(encoded).contains({"制造商","AstraCard"}));
+            const auto exif=exifPayload(encoded);
+            QCOMPARE(exif.size(),48);
+            QCOMPARE(qFromLittleEndian<quint16>(exif.constData()+30),1);
+        }
+    }
+private slots:
+    void initTestCase() {
+        QVERIFY(dir.isValid());styleApp();
+        QCoreApplication::addLibraryPath(QCoreApplication::applicationDirPath()+"/..");
+        QImageReader::setAllocationLimit(512);
+        cards=dir.filePath("自制图");
+        QVERIFY(QDir().mkpath(cards));QVERIFY(QDir().mkpath(dir.filePath("out")));
+        for(auto file:{"grid.heic","exif.heif","mirror.hif","single.heic","ten.heif"}) {
+            auto from=QFINDTESTDATA(QString("heif/")+file);
+            QVERIFY(QFile::copy(from,cards+"/"+file));
+        }
+    }
+    void disk() {pipeline(cards,false);}
+    void archive() {
+        if(codecPath().isEmpty())QSKIP("7-Zip unavailable");
+        auto archive=dir.filePath("合成 [测试].cbz");
+        QProcess p;p.setWorkingDirectory(cards);
+        p.start(codecPath(),{"a","-tzip",archive,"*"});
+        QVERIFY(p.waitForFinished(15000));QCOMPARE(p.exitCode(),0);
+        pipeline(archive,true);
+    }
+    void contentAndErrors() {
+        QFile f(cards+"/grid.heic");QVERIFY(f.open(QIODevice::ReadOnly));
+        auto bytes=f.readAll();
+        QBuffer b(&bytes);QVERIFY(b.open(QIODevice::ReadOnly));
+        QImageReader r(&b);r.setAutoTransform(true);QVERIFY(r.canRead());
+        QCOMPARE(r.size(),QSize(184,120));
+        QCOMPARE(r.transformation(),QImageIOHandler::TransformationRotate90);
+        check(r.read(),QSize(120,184),3142);
+        QVERIFY(QImage::fromData(bytes.left(32)).isNull());
+        const auto mdat=bytes.indexOf("mdat");QVERIFY(mdat>0);
+        QVERIFY(QImage::fromData(bytes.left(mdat+10)).isNull());
+        auto broken=bytes;
+        auto grid=broken.lastIndexOf(QByteArray::fromHex("0000010100b80078"));
+        QVERIFY(grid>0);
+        broken.replace(grid+4,4,QByteArray::fromHex("ffffffff"));
+        QVERIFY(QImage::fromData(broken).isNull());
+    }
+    void phoneGrid() {
+        // 8 x 6 tiles of 512 x 512, cropped at the right and bottom.
+        const auto file=QFINDTESTDATA("heif/phone.heic");
+        QImageReader reader(file);reader.setAutoTransform(true);
+        QCOMPARE(reader.size(),QSize(4032,3024));
+        check(reader.read(),QSize(3024,4032),3142);
+        QImageReader thumb(file);thumb.setAutoTransform(true);
+        thumb.setScaledSize({160,120});
+        check(thumb.read(),QSize(120,160),3142);
+    }
+    void embeddedThumbnail() {
+        QFile f(cards+"/single.heic");QVERIFY(f.open(QIODevice::ReadOnly));
+        auto bytes=f.readAll();
+        const auto mdat=bytes.indexOf("mdat");QVERIFY(mdat>0);
+        // In this card the first sample is the primary image. Corrupt its
+        // NAL length but leave the independently encoded thumbnail intact.
+        bytes.replace(mdat+4,4,QByteArray::fromHex("ffffffff"));
+        QVERIFY(QImage::fromData(bytes).isNull());
+        QBuffer device(&bytes);QVERIFY(device.open(QIODevice::ReadOnly));
+        QImageReader reader(&device);
+        reader.setScaledSize({40,24});
+        check(reader.read(),QSize(40,24));
+    }
+    void viewer() {
+        Window window(dir.filePath("selftest.ini"));
+        window.show();window.open({cards+"/grid.heic"});
+        QTRY_VERIFY(window.loaded());
+        check(window.surface()->displayed(),QSize(120,184),3142);
+        auto path=qEnvironmentVariable("ASTRA_VIEW_SHOTS");
+        if(!path.isEmpty()) {
+            QDir().mkpath(path);
+            QVERIFY(window.grab().save(QDir(path).filePath("heif.png")));
+        }
+        window.close();
+    }
+};
+}
+QTEST_MAIN(view::HeifTest)
+#include "test_heif.moc"

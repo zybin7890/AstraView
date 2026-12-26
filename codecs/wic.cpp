@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: LicenseRef-MIT-NC-No-Rust
 #include "dds.h"
+#ifdef ASTRA_USE_HEIF
+#include "heif/nativeheif.h"
+#endif
 #include <memory>
 #include <QImageReader>
 #ifdef ASTRA_USE_AVIF
@@ -148,6 +151,9 @@ struct Decode {
     Apartment com;
     QByteArray data;
     std::unique_ptr<Dds> dds;
+#ifdef ASTRA_USE_HEIF
+    std::unique_ptr<NativeHeif> heif;
+#endif
 #ifdef ASTRA_USE_AVIF
     std::unique_ptr<NativeAvif> native;
 #endif
@@ -166,6 +172,16 @@ struct Decode {
         const auto start = dev->pos();
         data = dev->read(length);
         if (!dev->seek(start) || data.size()!=length) return;
+#ifdef ASTRA_USE_HEIF
+        if (key=="heic" || key=="heif") {
+            heif=std::make_unique<NativeHeif>();
+            if(heif->parse(data,size,orientation)) {
+                if(dev->property("astraHeifExif").isValid())dev->setProperty("astraHeifExif",heif->exif);
+                return;
+            }
+            heif.reset();
+        }
+#endif
         if (key=="dds") {
             dds=std::make_unique<Dds>();
             size=dds->parse(data);
@@ -270,6 +286,14 @@ public:
         const QSize target = scaled.isValid() ? scaled : s.size;
         QImage out;
         if (!validSize(target)) return false;
+#ifdef ASTRA_USE_HEIF
+        if (s.heif) {
+            if(!s.heif->read(out,target))return false;
+            current=next++;
+            *image=std::move(out);
+            return true;
+        }
+#endif
         if (s.dds) {
             const auto limit=QImageReader::allocationLimit();
             if (limit>0 && qint64(target.width())*target.height()*4 > qint64(limit)*1024*1024)

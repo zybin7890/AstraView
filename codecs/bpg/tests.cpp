@@ -8,6 +8,10 @@
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTest>
+#ifdef ASTRA_BPG_STATIC_TEST
+#include <QtPlugin>
+Q_IMPORT_PLUGIN(AstraBpgPlugin)
+#endif
 
 namespace {
 QString fixture(const QString &name)

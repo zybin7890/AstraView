@@ -52,9 +52,10 @@ QOI 图片支持浏览、缩略图、另存为和批量转换。按 Ctrl+T 选�
 ## 格式和隐私
 
 - Windows 发行版支持 JPEG XR（.jxr、.wdp、.hdp）、DDS、BPG、JPEG XL、JPEG 2000、PCX 和 OpenEXR，可从磁盘或压缩包读取。BPG 和 JPEG XL 可逐帧查看。DDS 显示首张主图，支持常见未压缩像素及 BC1 至 BC5 和 BC7 纹理。上述扩展解码器只读，另存为时请选择 PNG 等输出格式。
+- Debian 版读取 JPEG XR（.jxr、.wdp、.hdp，常规整数 RGB、灰度及透明图）、DDS 主图（常见未压缩像素、BC1 至 BC5、BC7），支持 BPG 静态图、动画和压缩包内逐帧查看。自动转换保存为 PNG，动画取首帧。JPEG XR 和 DDS 文件最大 256 MiB，BPG 最大 64 MiB、单边不超过 16384 像素、总像素不超过 20 × 1024 × 1024，动画最多 4096 帧。
 - EXR 读取可显示的平面 RGB 或灰度图像，输出 16 位 SDR。暂不支持深度合成和 EXR 原生 HDR 输出。BPG 不应用 EXIF 方向。
 
-- 设置里的“格式关联”列出本机插件声明的读取和导出格式。Windows 的 HEIF 和相机 RAW 支持取决于本机 WIC 解码器。AVIF 可使用构建时集成的 libavif 或系统解码器。Debian 包使用 Qt 图像插件和 KImageFormats。
+- 设置里的“格式关联”列出本机插件声明的读取和导出格式。Windows 发行版内置 HEIC、HEIF、HIF 的 HEVC 静态主图解码器，可查看旋转和镜像照片，支持读取 Exif 和色彩配置。暂不处理实况视频、景深或增益图合成。未带 libheif 的构建和相机 RAW 仍使用本机 WIC 解码器。AVIF 可使用构建时集成的 libavif 或系统解码器。Debian 包使用 Qt 图像插件和 KImageFormats。
 - Windows 发行版可播放动态 AVIF。按 P 暂停或继续播放，用逗号、句号前后逐帧查看。缩略图显示第一帧。Debian 的格式和动画支持取决于已安装的图像插件。
 - Windows 版使用 Qt 6.8 以上版本并集成 libavif 时，带 PQ 或 HLG 标记的 AVIF 会自动映射为 SDR。按 Alt+H 可预览原图，调节曝光与 SDR 参考白。点“应用到当前图片”后，主窗口与另存为将采用当前设置。切换图片时设置重置。批量转换使用默认设置。
 - 如果当前屏幕已开启 Windows HDR，Alt+H 窗口还提供 scRGB 原生预览。主窗口仍为 SDR。程序不会更改系统显示设置。仅处理主图的 PQ 或 HLG 信号，不合成增益图。其他图片仍可用 Alt+H 查看显示器和图片信息。
@@ -68,4 +69,4 @@ QOI 图片支持浏览、缩略图、另存为和批量转换。按 Ctrl+T 选�
 
 需要 Qt 6 的 Core、Gui、Widgets、Network、Concurrent、PrintSupport，以及 zlib。运行测试另需 Qt Test。Windows 优先链接静态 zlib。APNG 和 QOI 读取模块静态链接到程序中，无需单独安装插件。APNG 帧使用 Qt 的标准 PNG 解码器。CLIP 预览使用系统 SQLite 的内存数据库接口。
 
-在 Debian 13 amd64 上，构建环境需有 CMake、Ninja、GCC、Qt 6 开发包和 zlib 开发包。测试与打包另需 dpkg-dev、desktop-file-utils、7zip、libsqlite3-0 以及 Qt 的平台和图像插件。在含有 packaging 目录的项目根目录运行 `bash packaging/debian.sh`，通过构建和测试后，软件包及 SHA256 校验文件会写入 dist 目录。安装后的命令为 `astraview`。
+在 Debian 13 amd64 上，构建环境需有 CMake、Ninja、GCC、Qt 6 开发包、zlib 开发包、`pkg-config`、`libjxr-dev`（1.2 或更新）和安全更新仓库提供的 `libde265-dev`（1.1.3 或更新）。BPG 解码动态链接系统的 `libde265-0`，需要提供解码资源限制接口。测试与打包另需 dpkg-dev、desktop-file-utils、shared-mime-info、7zip、libsqlite3-0 以及 Qt 的平台和图像插件。在含有 packaging 目录的项目根目录运行 `bash packaging/debian.sh`，通过构建和测试后，软件包及 SHA256 校验文件会写入 dist 目录。安装后的命令为 `astraview`。

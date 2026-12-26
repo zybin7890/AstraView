@@ -62,6 +62,12 @@ QStringList splitLocation(const QString &s) {
     return {record.at(0).toString(),record.at(1).toString()};
 }
 bool pairMode(Mode mode) { return mode==Mode::Pair || mode==Mode::PairRtl; }
+bool managedMovie(const QString &format) {
+#ifdef Q_OS_LINUX
+    if(format=="BPG")return true;
+#endif
+    return format=="AVIF" || format=="APNG" || format=="JXL";
+}
 }
 
 Window::Window(const QString &config,QWidget *parent)
@@ -437,7 +443,7 @@ void Window::changeEffects(const Effects &value,bool debounce) {
     if(movie && movie->state()==QMovie::Running) {
         movie->setPaused(true);
         pausedForEditing=true;
-        if(photo.format!="AVIF" && photo.format!="APNG" && photo.format!="JXL")originals[0]=movie->currentImage();
+        if(!managedMovie(photo.format))originals[0]=movie->currentImage();
         updateMovieState();
     }
     stop(effectToken);
@@ -578,7 +584,10 @@ void Window::startMovie() {
     stopMovie();
     playFrame->show();
     frameSlider->setAccessibleName("动画帧");frameSlider->setTracking(true);
-    const auto movieFormat=photo.format=="APNG"?QByteArray("apng"):QByteArray{};
+    auto movieFormat=photo.format=="APNG"?QByteArray("apng"):QByteArray{};
+#ifdef Q_OS_LINUX
+    if(photo.format=="BPG")movieFormat="bpg";
+#endif
     if(photo.compressed.isEmpty())movie=new QMovie(entries[current].path,movieFormat,this);
     else {
         movieBuffer=new QBuffer(this);
@@ -601,7 +610,7 @@ void Window::startMovie() {
     connect(movie,&QMovie::frameChanged,this,[this](int frame){
         if(!movie || frame<0 || effects.active())return;
         auto image=movie->currentImage();
-        if(photo.format=="AVIF" || photo.format=="APNG" || photo.format=="JXL") {
+        if(managedMovie(photo.format)) {
 #ifdef ASTRA_VIEW_HDR
             if(!photo.hdrSource.isNull()) {
                 auto raw=movie->device()->property("astraHdrFrame").value<QImage>();

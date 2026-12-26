@@ -1,0 +1,31 @@
+AstraView optionally decodes HEVC still images in HEIF containers with
+replaceable, unmodified libheif 1.23.7 and libde265 1.1.3 shared libraries.
+
+libheif is Copyright (c) 2017-2026 Dirk Farin, struktur AG and contributors.
+Individual copyrights are retained in the enclosed unmodified source tree.
+The library is distributed under the GNU Lesser General Public License,
+version 3 or any later version. libheif-COPYING.txt includes the full
+LGPLv3 and GPLv3 texts and the upstream notices for other files in the
+source archive. The licenses of these components are independent of the
+application license. You may modify or replace these libraries with
+compatible versions and reverse engineer the application to debug such
+modifications. The library is distributed without warranty.
+
+Exact unmodified upstream source (1.23.7), mirrored in Debian's orig archive
+https://deb.debian.org/debian/pool/main/libh/libheif/libheif_1.23.7.orig.tar.gz
+Included as libheif-1.23.7.tar.gz
+SHA-256 f7483e818503ea6224c8863e4a56ac02c7089021a98472c811c12aa19faf2475
+
+The libde265 source, copyright notices, licenses and rebuild script are in
+the sibling AstraBpg license directory. From this directory in PowerShell 7,
+with CMake, Ninja and MinGW-w64 on PATH, select an empty developer workspace
+and run the following two commands after assigning $work to its full path.
+
+& ../AstraBpg/build-libde265.ps1 -Workspace "$work/de265" -Archive ../AstraBpg/libde265-1.1.3.tar.gz -Jobs 2
+& ./build-libheif.ps1 -Workspace "$work/heif" -De265Prefix "$work/de265/prefix" -Archive ./libheif-1.23.7.tar.gz -Jobs 2
+
+Both steps use only the enclosed source archives. The resulting DLLs in
+$work/heif/prefix/bin can replace the DLLs beside AstraView.exe when the
+application is closed. libde265.dll is also used by the optional BPG plugin.
+The libheif build enables only the libde265 backend. There is no external
+codec discovery, x265 encoder, FFmpeg dependency or network requirement.
