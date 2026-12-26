@@ -5,6 +5,7 @@
 class QActionGroup;
 class QToolButton;
 class QButtonGroup;
+class QBoxLayout;
 class QCheckBox;
 class QComboBox;
 class QLineEdit;
@@ -23,6 +24,7 @@ public:
     ~Converter() override;
     void reject() override;
 protected:
+    void resizeEvent(QResizeEvent *) override;
     void dragEnterEvent(QDragEnterEvent *) override;
     void dropEvent(QDropEvent *) override;
 private:
@@ -39,6 +41,7 @@ private:
     QCheckBox *enlarge, *adjust, *preserveExif;
     QLineEdit *folder, *prefix;
     QLabel *summary, *count;
+    QBoxLayout *footer=nullptr;
     QWidget *inputs;
     QProgressBar *bar;
     QPushButton *start, *open;

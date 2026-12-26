@@ -16,6 +16,7 @@
 #include <QInputDialog>
 #include <QRandomGenerator>
 #include <QRadioButton>
+#include <QKeySequenceEdit>
 #include <QLabel>
 #include <QLineEdit>
 #include <QMenu>
@@ -997,6 +998,105 @@ private slots:
         QTRY_COMPARE_WITH_TIMEOUT(QDir(target).entryList({"*.png"},QDir::Files).size(),3,8000);
         QTRY_VERIFY(d.findChild<QPushButton *>("showOutput")->isVisible());
         d.close();
+    }
+    void compactMenusAndSettings() {
+        Window w(dir.filePath("compact.ini"));
+        w.resize(640,380);w.show();w.open({first});QTRY_VERIFY(w.loaded());
+        auto menu=w.contextMenu;
+        w.popup(w.mapToGlobal(QPoint(610,310)));QTRY_VERIFY(menu->isVisible());
+        const auto firstRect=menu->actionGeometry(w.actions["open"]);
+        const auto lastRect=menu->actionGeometry(w.actions["quit"]);
+        QCOMPARE(firstRect.x(),lastRect.x());
+        snapshot(menu,"compact-menu");
+        if(lastRect.bottom()>=menu->height()) {
+            const auto point=menu->rect().center();
+            QWheelEvent wheel(point,menu->mapToGlobal(point),{},{0,-120},{},{},Qt::NoScrollPhase,false);
+            QCoreApplication::sendEvent(menu,&wheel);
+            QTRY_VERIFY(menu->actionGeometry(w.actions["open"]).y()<firstRect.y());
+        }
+        QTest::keyClick(menu,Qt::Key_End);
+        QTRY_COMPARE(menu->activeAction(),w.actions["quit"]);
+        QVERIFY(menu->rect().contains(menu->actionGeometry(menu->activeAction())));
+        snapshot(menu,"compact-menu-end");
+        QTest::keyClick(menu,Qt::Key_Escape);QTRY_VERIFY(!menu->isVisible());
+
+        w.fileMenu->popup(w.mapToGlobal(QPoint(6,57)));QTRY_VERIFY(w.fileMenu->isVisible());
+        snapshot(w.fileMenu,"compact-file");
+        QTest::keyClick(w.fileMenu,Qt::Key_End);
+        QTRY_COMPARE(w.fileMenu->activeAction(),w.actions["quit"]);
+        QVERIFY(w.fileMenu->rect().contains(w.fileMenu->actionGeometry(w.fileMenu->activeAction())));
+        snapshot(w.fileMenu,"compact-file-end");
+        QTest::keyClick(w.fileMenu,Qt::Key_Escape);QTRY_VERIFY(!w.fileMenu->isVisible());
+        bool allVisible=true,editable=false;
+        QTimer inspect;
+        connect(&inspect,&QTimer::timeout,&w,[&]{
+            auto dialog=qobject_cast<QDialog *>(qApp->activeModalWidget());
+            if(!dialog)return;
+            inspect.stop();dialog->resize(630,414);
+            QCoreApplication::processEvents(QEventLoop::ExcludeUserInputEvents);
+            snapshot(dialog,"compact-settings");
+            for(int i=0;i<11;++i) {
+                auto tab=dialog->findChild<QToolButton *>("settingsTab"+QString::number(i));
+                if(!tab || tab->visibleRegion().boundingRect()!=tab->rect()){allVisible=false;break;}
+                if(i==4) {
+                    QTest::mouseClick(tab,Qt::LeftButton);
+                    QCoreApplication::processEvents(QEventLoop::ExcludeUserInputEvents);
+                    auto field=dialog->findChild<QKeySequenceEdit *>();
+                    editable=field && field->isVisible() && field->visibleRegion().boundingRect()==field->rect();
+                    snapshot(dialog,"compact-shortcuts");
+                }
+            }
+            dialog->reject();
+        });
+        inspect.start(80);w.options();QVERIFY(allVisible);QVERIFY(editable);
+        w.close();
+    }
+    void compactConversion() {
+        const auto name=dir.filePath("晨风与云海 - 这是一张文件名非常长的色卡 (2026-12).png");
+        fixture(name,QColor("#fd8836"),QSize(720,720));
+        const auto bad=dir.filePath("损坏色卡.png");
+        QFile file(bad);QVERIFY(file.open(QIODevice::WriteOnly));file.write("bad");file.close();
+        Converter c(nullptr,{fromPath(name),fromPath(bad)},0,{},true);
+        c.resize(685,445);c.show();QVERIFY(QTest::qWaitForWindowExposed(&c));
+        auto preview=c.findChild<QWidget *>("convertPreview");
+        auto details=c.findChild<QWidget *>("previewDetails");
+        auto fit=c.findChild<QCheckBox *>("previewFit");
+        auto zoom=c.findChild<QLabel *>("previewZoom");
+        auto status=c.findChild<QLabel *>("conversionStatus");
+        auto start=c.findChild<QPushButton *>("convertStart");
+        auto output=c.findChild<QPushButton *>("showOutput");
+        auto folder=c.findChild<QLineEdit *>("destination");
+        auto all=c.findChild<QPushButton *>("all");
+        QVERIFY(preview && details && fit && zoom && status && start && output && folder && all);
+        const auto target=dir.filePath("小窗");
+        folder->setText(target);
+        QTRY_VERIFY(preview->accessibleDescription().contains(QFileInfo(name).fileName()));
+        QTest::mouseClick(fit,Qt::LeftButton,{},QPoint(7,fit->height()/2));
+        QVERIFY(fit->isVisible() && fit->isChecked());
+        QTRY_VERIFY(zoom->text().endsWith('%') && zoom->width()>=zoom->fontMetrics().horizontalAdvance(zoom->text()));
+        const auto image=preview->grab().toImage().scaled(preview->size());
+        // The complete square, including the top-left marker, must be visible
+        // below the details card.
+        const int span=qMin(image.width(),image.height()-details->geometry().bottom()-7);
+        QVERIFY(span>260);
+        auto sample=[&](int edge) {return image.pixelColor(image.width()/2-span/2+edge,image.height()-span+edge);};
+        QCOMPARE(sample(15),QColor(23,71,111));
+        QCOMPARE(sample(span-15),QColor("#fd8836"));
+        snapshot(&c,"compact-fit");
+        QTest::mouseClick(all,Qt::LeftButton);QTest::mouseClick(start,Qt::LeftButton);
+        QTRY_VERIFY(output->isVisible());
+        c.resize(655,345);
+        QTRY_VERIFY(status->isVisible() && status->text().contains("已保存 1 张，失败 1 张"));
+        QTRY_VERIFY(status->width()>=status->fontMetrics().horizontalAdvance(status->text()));
+        QVERIFY(c.rect().contains(start->geometry()) && c.rect().contains(output->geometry()));
+        QCOMPARE(QDir(target).entryList({"*.png"},QDir::Files).size(),1);
+        QTRY_VERIFY(!preview->accessibleDescription().contains(QFileInfo(name).fileName()));
+        snapshot(&c,"compact-result");
+        c.resize(1488,865);
+        QTRY_VERIFY(fit->isVisible() && fit->isChecked());
+        QTest::mouseClick(fit,Qt::LeftButton,{},QPoint(7,fit->height()/2));
+        QVERIFY(!fit->isChecked());
+        c.reject();
     }
     void visualWorkflows() {
         auto source=qEnvironmentVariable("ASTRA_VIEW_FIXTURE");

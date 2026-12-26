@@ -1,4 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-MIT-NC-No-Rust
+#ifdef ASTRA_USE_RAW
+#include "raw/nativeraw.h"
+#endif
 #include "dds.h"
 #ifdef ASTRA_USE_HEIF
 #include "heif/nativeheif.h"
@@ -150,6 +153,9 @@ struct Apartment {
 struct Decode {
     Apartment com;
     QByteArray data;
+#ifdef ASTRA_USE_RAW
+    bool cameraRaw=false;
+#endif
     std::unique_ptr<Dds> dds;
 #ifdef ASTRA_USE_HEIF
     std::unique_ptr<NativeHeif> heif;
@@ -192,6 +198,14 @@ struct Decode {
             native = std::make_unique<NativeAvif>();
             if (native->parse(data,size,orientation)) return;
             native.reset();
+        }
+#endif
+#ifdef ASTRA_USE_RAW
+        // Only formats already identified as camera RAW use this decoder.
+        if (key!="jxr" && key!="avif" && key!="heic" && key!="heif"
+            && NativeRaw::probe(data,size,orientation)) {
+            cameraRaw=true;
+            return;
         }
 #endif
         openWic(key);
@@ -292,6 +306,25 @@ public:
             current=next++;
             *image=std::move(out);
             return true;
+        }
+#endif
+#ifdef ASTRA_USE_RAW
+        if (s.cameraRaw) {
+            if (NativeRaw::read(s.data,s.size,target,out)) {
+                current=next++;
+                *image=std::move(out);
+                return true;
+            }
+            // A vendor WIC decoder may know a compression variant LibRaw
+            // identifies but cannot unpack. Keep the reader geometry stable.
+            const auto original=s.size;
+            const auto transform=s.orientation;
+            s.cameraRaw=false;
+            s.openWic("raw");
+            if (!s.frame || s.size!=original || s.orientation!=transform) {
+                s.size={};
+                return false;
+            }
         }
 #endif
         if (s.dds) {

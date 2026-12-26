@@ -20,6 +20,7 @@
 #include <QMenu>
 #include <QMouseEvent>
 #include <QThread>
+#include <QTextDocument>
 #include <cmath>
 #include <QPainter>
 #include <QPlainTextEdit>
@@ -96,24 +97,59 @@ class PreviewCanvas final : public QWidget {
     QString source;
     QPixmap pattern;
     QFrame *description;
-    QLabel *details,*zoomText;
+    QLabel *title,*details,*zoomText;
+    QHBoxLayout *heading,*fitRow;
+    QWidget *bottom;
     QCheckBox *fit;
     double zoom=1;
     QPointF offset,down;
-    bool dragging=false;
+    bool dragging=false,compact=false;
+    QRectF imageArea() const {
+        const int top=compact?description->geometry().bottom()+7:0;
+        return QRectF(0,top,width(),qMax(1,height()-top));
+    }
     double scale() const {
         if(!fit->isChecked() || content.pixels.isEmpty())return zoom;
-        return qMin(double(width())/content.pixels.width(),double(height())/content.pixels.height());
+        const auto area=imageArea();
+        return qMin(area.width()/content.pixels.width(),area.height()/content.pixels.height());
+    }
+    void describe() {
+        const auto dimensions=QString("%1 × %2").arg(content.pixels.width()).arg(content.pixels.height());
+        const auto bytes=content.bytes<0?QString("转换后可见"):transferSize(content.bytes);
+        QString text=content.error;
+        if(text.isEmpty() && content.image.isNull())text="正在生成预览…";
+        const auto fm=details->fontMetrics();
+        const auto descriptionText=[&](const QString &name) {
+            return QString("像素大小  %1\n文件名\n  %2\n文件大小  %3").arg(dimensions,name,bytes);
+        };
+        const auto full=text.isEmpty()?descriptionText(content.filename):text;
+        setAccessibleDescription(full);
+        details->setToolTip(Qt::convertFromPlainText(full));
+        title->setText(compact && text.isEmpty()?"预览   "+dimensions:"预览");
+        if(compact) {
+            const int space=description->width()-24;
+            if(text.isEmpty()) {
+                const auto suffix="    "+bytes;
+                text=fm.elidedText(content.filename,Qt::ElideMiddle,space-fm.horizontalAdvance(suffix))+suffix;
+            } else text=fm.elidedText(text.simplified(),Qt::ElideRight,space);
+            details->setTextFormat(Qt::PlainText);details->setText(text);
+        } else {
+            const auto name=fm.elidedText(content.filename,Qt::ElideMiddle,260);
+            if(text.isEmpty())text=descriptionText(name);
+            details->setTextFormat(Qt::RichText);
+            details->setText("<div style='line-height:20px;white-space:pre-wrap'>"+text.toHtmlEscaped().replace("\n","<br>")+"</div>");
+        }
     }
     void place() {
         auto size=QSizeF(content.pixels)*scale();
         // Leave part of the image in reach, even after resizing the dialog.
-        const auto bound=[](double value,int viewport,double extent) {
+        const auto bound=[](double value,double viewport,double extent) {
             const double limit=(viewport+extent)*.5-qMin(32.,extent);
             return qBound(-limit,value,limit);
         };
         if(!content.image.isNull()) {
-            offset={bound(offset.x(),width(),size.width()),bound(offset.y(),height(),size.height())};
+            const auto area=imageArea();
+            offset={bound(offset.x(),area.width(),size.width()),bound(offset.y(),area.height(),size.height())};
         }
         const int percent=qRound(scale()*100);
         zoomText->setText(percent==100 || content.image.isNull()?QString():QString("%1%").arg(percent));
@@ -128,8 +164,9 @@ public:
         description=new QFrame(this);description->setObjectName("previewDetails");
         description->setStyleSheet("#previewDetails{border:1px solid #676767; background:rgba(42,42,42,239); border-radius:12px;}");
         auto l=new QVBoxLayout(description);l->setContentsMargins(8,8,8,9);l->setSpacing(6);
-        auto heading=new QHBoxLayout;
-        heading->addWidget(label("预览","font-size:12px;font-weight:600;"));heading->addStretch();
+        heading=new QHBoxLayout;heading->setSpacing(10);
+        title=label("预览","font-size:12px;font-weight:600;");
+        heading->addWidget(title);heading->addStretch();
         zoomText=label("","font-size:12px;color:#c5c5c5;");zoomText->setObjectName("previewZoom");
         heading->addWidget(zoomText);l->addLayout(heading);
         auto line=divider(true);line->setStyleSheet("background:#888888");l->addWidget(line);
@@ -139,33 +176,39 @@ public:
         details->setTextInteractionFlags(Qt::TextSelectableByMouse);
         details->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Expanding);
         l->addWidget(details,1);
-        auto bottom=divider(true);bottom->setStyleSheet("background:#888888");l->addWidget(bottom);
-        auto row=new QHBoxLayout;row->addStretch();fit=new QCheckBox("适合窗口大小");
-        fit->setObjectName("previewFit");fit->setCursor(Qt::PointingHandCursor);row->addWidget(fit);l->addLayout(row);
+        bottom=divider(true);bottom->setStyleSheet("background:#888888");l->addWidget(bottom);
+        fitRow=new QHBoxLayout;fitRow->addStretch();fit=new QCheckBox("适合窗口大小");
+        fit->setObjectName("previewFit");fit->setCursor(Qt::PointingHandCursor);fitRow->addWidget(fit);l->addLayout(fitRow);
         connect(fit,&QCheckBox::toggled,this,[this]{offset={};zoom=1;place();});
     }
     void populate(const Preview &data,const QString &key={}) {
         if(source!=key || data.pixels!=content.pixels) {offset={};zoom=1;}
         source=key;content=data;
-        const auto filename=details->fontMetrics().elidedText(data.filename,Qt::ElideMiddle,260);
-        const auto bytes=data.bytes<0?QString("转换后可见"):transferSize(data.bytes);
-        const auto text=data.error.isEmpty()?QString("像素大小  %1 × %2\n文件名\n  %3\n文件大小  %4")
-                         .arg(data.pixels.width()).arg(data.pixels.height()).arg(filename,bytes):data.error;
-        details->setText("<div style='line-height:20px;white-space:pre-wrap'>"+text.toHtmlEscaped().replace("\n","<br>")+"</div>");
-        details->setToolTip(data.filename);
-        setAccessibleDescription(text);place();
+        describe();place();
     }
     void paintEvent(QPaintEvent *) override {
         QPainter p(this);p.drawTiledPixmap(rect(),pattern);
         if(content.image.isNull())return;
         p.setRenderHint(QPainter::SmoothPixmapTransform);
         QSizeF output=QSizeF(content.pixels)*scale();
-        QRectF area(QPointF(0,0),output);area.moveCenter(QPointF(width()/2.,height()/2.)+offset);
+        const auto viewport=imageArea();p.setClipRect(viewport);
+        QRectF area(QPointF(0,0),output);area.moveCenter(viewport.center()+offset);
         p.drawImage(area,content.image);
     }
     void resizeEvent(QResizeEvent *) override {
-        int w=qMin(298,width()-16);description->setGeometry(width()-w-8,6,w,qMin(198,height()-12));
-        description->setVisible(height()>190&&width()>315);place();
+        // When the floating card would cover much of the photo, keep the
+        // same details in a separate strip above the usable preview.
+        const bool small=width()<960 || height()<510;
+        if(compact!=small) {
+            compact=small;
+            (compact?fitRow:heading)->removeWidget(fit);
+            (compact?heading:fitRow)->addWidget(fit);
+            bottom->setVisible(!compact);
+            description->layout()->setSpacing(compact?4:6);
+        }
+        const int w=compact?width()-16:298;
+        description->setGeometry(width()-w-8,6,w,compact?66:198);
+        describe();place();
     }
     void mousePressEvent(QMouseEvent *e) override {
         if(e->button()==Qt::LeftButton && !content.image.isNull()){dragging=true;down=e->position();setCursor(Qt::ClosedHandCursor);}
@@ -181,7 +224,7 @@ public:
         if(content.image.isNull() || !e->angleDelta().y()) {e->ignore();return;}
         const auto before=scale();
         const auto target=qBound(.001,before*std::pow(1.15,e->angleDelta().y()/120.),32.);
-        auto point=e->position()-QPointF(width()/2.,height()/2.);
+        auto point=e->position()-imageArea().center();
         QSignalBlocker guard(fit);fit->setChecked(false);
         offset=point-(point-offset)*(target/before);zoom=target;place();e->accept();
     }
@@ -191,7 +234,7 @@ Converter::Converter(QWidget *owner,const QList<Entry> &items,int current,const 
     setObjectName("converter");setWindowTitle("图片转换");
     setAcceptDrops(true);
     setWindowFlags(Qt::Dialog|Qt::WindowTitleHint|Qt::WindowMinMaxButtonsHint|Qt::WindowCloseButtonHint);
-    setMinimumSize(685,445);
+    setMinimumSize(655,345);
     resize(QSize(1488,865).boundedTo(screen()->availableGeometry().size()-QSize(18,65)));
     darkTitleBar(this);
     setStyleSheet(R"(
@@ -330,12 +373,15 @@ Converter::Converter(QWidget *owner,const QList<Entry> &items,int current,const 
     preview=new PreviewCanvas;right->addWidget(preview,1);
     bar=new QProgressBar;bar->setTextVisible(false);bar->setFixedHeight(4);bar->setValue(0);bar->hide();right->addWidget(bar);
     errors=new QPlainTextEdit;errors->setReadOnly(true);errors->setMaximumHeight(90);errors->hide();right->addWidget(errors);
-    auto footer=new QHBoxLayout;footer->setContentsMargins(12,10,12,12);footer->setSpacing(8);
+    footer=new QBoxLayout(QBoxLayout::LeftToRight);footer->setContentsMargins(12,10,12,12);footer->setSpacing(8);
     summary=label("","color:#c7c7c7");summary->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Preferred);
+    summary->setTextFormat(Qt::PlainText);summary->setObjectName("conversionStatus");
     start=button("开始","convertStart");open=button("打开输出文件夹","showOutput");open->hide();
     auto cancel=button("关闭","closeConverter");
     for(auto b:{start,cancel,open}){b->setMinimumSize(50,38);}
-    footer->addWidget(summary,1);footer->addWidget(open);footer->addWidget(cancel);footer->addWidget(start);right->addLayout(footer);
+    auto buttons=new QHBoxLayout;buttons->setSpacing(8);buttons->addStretch();
+    buttons->addWidget(open);buttons->addWidget(cancel);buttons->addWidget(start);
+    footer->addWidget(summary,1);footer->addLayout(buttons);right->addLayout(footer);
     layout->addLayout(right,1);
     int i=0;for(auto &e:items)add(e,i++==current);
     if(current>=0 && current<items.size())list->setCurrentItem(list->topLevelItem(current));
@@ -390,6 +436,10 @@ Converter::~Converter() {
     if(token)token->store(true);
     if(previewToken)previewToken->store(true);
 }
+void Converter::resizeEvent(QResizeEvent *event) {
+    if(footer)footer->setDirection(width()-inputs->width()<545?QBoxLayout::TopToBottom:QBoxLayout::LeftToRight);
+    QDialog::resizeEvent(event);
+}
 void Converter::add(const Entry &e,bool checked) {
     entries.append(e);
     auto item=new QTreeWidgetItem(list,{e.label(),transferSize(e.bytes)});
@@ -439,7 +489,7 @@ void Converter::recount() {
     count->setText(QString("已选 %1 / %2").arg(n).arg(entries.size()));start->setEnabled(n>0);
     count->setVisible(entries.size()>1);
     for(auto name:{"all","none"})findChild<QPushButton *>(name)->setVisible(entries.size()>1);
-    summary->clear();
+    summary->clear();summary->hide();
 }
 void Converter::updateFields() {
     const auto resize=Resize(resizeMode->currentIndex());
@@ -500,7 +550,7 @@ void Converter::begin() {
     todo.clear();
     for(int n=0;n<list->topLevelItemCount();++n)if(list->topLevelItem(n)->checkState(0)==Qt::Checked)todo.append(n);
     bar->show();bar->setRange(0,int(todo.size()));bar->setValue(0);
-    running=true;inputs->setEnabled(false);
+    running=true;inputs->setEnabled(false);summary->show();
     errors->clear();errors->hide();open->hide();start->setText("停止");
     next();
 }

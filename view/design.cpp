@@ -32,6 +32,9 @@ public:
         // Menu-style combo scrollers can cover the first and last rows of a
         // four-item list. Use a regular list view and an actual scroll bar.
         if(hint==SH_ComboBox_Popup)return 0;
+        // Keep the command order on short screens instead of flowing the
+        // last few actions into a second, mostly empty column.
+        if(hint==SH_Menu_Scrollable)return 1;
         return QProxyStyle::styleHint(hint,option,widget,data);
     }
     void drawPrimitive(PrimitiveElement element,const QStyleOption *opt,QPainter *p,const QWidget *w) const override {

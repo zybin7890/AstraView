@@ -24,7 +24,11 @@
 
 支持播放 APNG，也能直接查看及转换 QOI。Windows 版内含 AVIF、JPEG XL、JPEG 2000、PCX 和 OpenEXR 解码器，支持播放动态 AVIF 和动态 JPEG XL。EXR 读取平面 RGB 或灰度图像，输出 16 位 SDR。
 
-在 F5 的图像处理页可选择跟随显示器的 ICC 配置。Windows 版内置 HEIC 静态照片解码器。相机 RAW 依赖本机 WIC 扩展。Debian 使用 Qt 图像插件和 KImageFormats。部分 RAR、CBR 需要另装 7zip-rar。主窗口使用 SDR 显示。
+Windows 版可以直接翻看相机 RAW，包括压缩包内的照片。按 Ctrl+T 选择要转换的图片，勾选“适合窗口大小”就能查看完整画面。下图用四张自制 DNG 测试图演示。不同机型和拍摄模式的支持取决于解码器。
+
+<img src="docs/compact-dng.png" width="660" alt="在窄窗口内将四个 DNG 转成 PNG">
+
+在 F5 的图像处理页可选择跟随显示器的 ICC 配置。Windows 版内置 HEIC 静态照片解码器。相机 RAW 可用内置的 LibRaw，必要时尝试本机 WIC。Debian 使用 Qt 图像插件和 KImageFormats。部分 RAR、CBR 需要另装 7zip-rar。主窗口使用 SDR 显示。
 
 Windows 开启 HDR 后，可以在 `Alt+H` 窗口使用 scRGB 原生预览。选「应用到当前图片」可让主窗口与另存为采用当前的 SDR 色调映射。换图时自动恢复默认值。
 
@@ -49,7 +53,7 @@ Windows 11 x64 可选当前用户安装包或便携 ZIP。便携版请完整解�
 Debian 13 amd64 下载 DEB 后，在下载目录运行以下命令。
 
 ```sh
-sudo apt install ./astraview_1.5.0_amd64.deb
+sudo apt install ./astraview_1.6.0_amd64.deb
 ```
 
 请启用 Debian 13 安全更新源。BPG 解码使用系统的 libde265-0 1.1.3-0+deb13u1 或更新版本，JPEG XR 使用 libjxr0t64。

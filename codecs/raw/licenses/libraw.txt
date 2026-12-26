@@ -1,0 +1,25 @@
+AstraView optionally uses LibRaw 0.22.3 as a separate, replaceable libraw.dll.
+Copyright (C) 2008-2025 LibRaw LLC and contributors. See COPYRIGHT and the
+individual notices in the original source. This build uses LibRaw under the
+GNU Lesser General Public License version 2.1. The original alternative CDDL
+text is preserved for reference. These licenses are independent of the
+application license. You may modify or replace this library with a compatible
+version and reverse engineer the application to debug those modifications.
+The library is provided without warranty. See LICENSE.LGPL for full terms.
+
+Unmodified source archive included as LibRaw-0.22.3.tar.gz
+https://www.libraw.org/data/LibRaw-0.22.3.tar.gz
+SHA-256 789f3c33466210a1a0907f747a97c715d21bbf4af712f257fcbbd90111b227e4
+
+To rebuild offline, run the following command from this folder in PowerShell
+7 with CMake 3.25 or later, Ninja and the WinLibs MinGW-w64 GCC 16.2 toolchain
+on PATH. Assign $work to an empty writable build directory.
+
+& ./build-libraw.ps1 -Workspace $work -Jobs 2
+
+The separate dependency/CMakeLists.txt uses the reentrant source list in the
+enclosed upstream Makefile.am. This build uses no external camera SDKs, codec
+libraries, OpenMP or Rust. The resulting prefix/bin/libraw.dll can replace
+the file next to AstraView.exe when the application is closed. A replacement
+must preserve the same LibRaw 0.22 C ABI and data layout. The MinGW runtime
+libraries already distributed with the viewer are required.

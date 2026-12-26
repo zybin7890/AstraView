@@ -11,4 +11,6 @@
 *.heic binary
 *.heif binary
 *.hif binary
+*.dng binary
+*.DNG binary
 *.gz binary

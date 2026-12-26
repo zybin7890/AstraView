@@ -75,6 +75,17 @@ void integerPreferences(Preferences &p,F field) {
     field("comicGap",p.canvas.comicGap,0,256);field("slideSeconds",p.slideSeconds,1,3600);
     field("lastAction",p.lastAction,0,3);field("lastArchive",p.lastArchive,0,3);field("fontSize",p.uiFont,12,19);
 }
+class SettingsDialog final : public QDialog {
+public:
+    explicit SettingsDialog(QWidget *owner):QDialog(owner,Qt::Dialog|Qt::FramelessWindowHint) {
+        setAttribute(Qt::WA_TranslucentBackground);
+    }
+    void paintEvent(QPaintEvent *) override {
+        QPainter p(this);p.setRenderHint(QPainter::Antialiasing);
+        p.setPen(QColor("#474747"));p.setBrush(QColor("#212121"));
+        p.drawRoundedRect(QRectF(rect()).adjusted(.5,.5,-.5,-.5),11,11);
+    }
+};
 class DragTitle final : public QWidget {
 public:
     explicit DragTitle(const QString &text,QDialog *dialog) : QWidget(dialog) {
@@ -217,11 +228,11 @@ void Window::loadShortcuts() {
 }
 void Window::options() {
     Preferences draft=prefs;
-    QDialog d(this,Qt::Dialog|Qt::FramelessWindowHint);
+    SettingsDialog d(this);
     d.setObjectName("viewSettings");d.setWindowTitle("设置");
     d.resize(QSize(900,650).boundedTo(screen()->availableGeometry().size()-QSize(20,20)));
     d.setStyleSheet(R"(
-        #viewSettings { background:#212121; }
+        #viewSettings { background:transparent; }
         QScrollArea { background:#212121; }
         QComboBox,QSpinBox {background:#303030;color:#fff;border:1px solid #383838;border-radius:6px;min-height:18px;padding:3px 7px;font-size:12px;}
         QComboBox[inlineChoice="true"] {font-size:13px;min-height:21px;}
@@ -238,7 +249,7 @@ void Window::options() {
     )");
     auto main=new QVBoxLayout(&d);main->setContentsMargins(0,0,0,0);main->setSpacing(0);
     main->addWidget(new DragTitle("设置",&d));
-    auto middle=new QHBoxLayout;middle->setContentsMargins(6,7,0,0);middle->setSpacing(4);
+    auto middle=new QHBoxLayout;middle->setContentsMargins(6,7,1,0);middle->setSpacing(4);
     auto nav=new QVBoxLayout;nav->setSpacing(4);
     auto pages=new QStackedWidget;pages->setObjectName("settingsPages");
     auto buttons=new QButtonGroup(&d);buttons->setExclusive(true);
@@ -248,13 +259,15 @@ void Window::options() {
         auto b=new QToolButton;
         b->setProperty("nav",true);b->setObjectName("settingsTab"+QString::number(i));
         b->setText(" "+tabs[i]);b->setIcon(icon(glyphs[i],Qt::white));
-        b->setFixedSize(140,40);b->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+        b->setSizePolicy(QSizePolicy::Expanding,QSizePolicy::Expanding);
+        b->setMinimumHeight(25);b->setMaximumSize(140,40);
+        b->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
         b->setIconSize(QSize(20,20));b->setCheckable(true); b->setCursor(Qt::PointingHandCursor);
-        nav->addWidget(b);buttons->addButton(b,i);
+        nav->addWidget(b,1);buttons->addButton(b,i);
         if(i==0)b->setChecked(true);
     }
-    nav->addStretch();
     auto navPane=new QWidget;navPane->setLayout(nav);nav->setContentsMargins(0,1,0,0);
+    navPane->setMaximumHeight(1+int(tabs.size())*(40+nav->spacing())-nav->spacing());
     auto navArea=new QScrollArea;navArea->setFixedWidth(144);navArea->setWidgetResizable(true);
     navArea->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);navArea->setWidget(navPane);
     navPane->setAutoFillBackground(false);
@@ -337,8 +350,10 @@ void Window::options() {
     QMap<QString,QString> shortcuts;
     for(auto it=actions.cbegin();it!=actions.cend();++it)shortcuts.insert(it.key(),QKeySequence::listToString(it.value()->shortcuts(),QKeySequence::PortableText));
     auto table=new QTableWidget;setupTable(table,{"操作","快捷键"});
-    table->setMinimumHeight(320);table->setRowCount(int(shortcuts.size()));
-    auto keyInput=new QKeySequenceEdit;keyInput->setMinimumWidth(175);
+    table->setMinimumHeight(145);table->setRowCount(int(shortcuts.size()));
+    keys.body->setAlignment({});keys.body->setStretch(1,1);
+    keys.rows->parentWidget()->setMaximumHeight(320);
+    auto keyInput=new QKeySequenceEdit;keyInput->setMinimumWidth(120);
     auto selectRow=[&](int n){
         if(n<0 || n>=table->rowCount())return;
         auto id=table->item(n,0)->data(Qt::UserRole).toString();
@@ -354,7 +369,7 @@ void Window::options() {
     auto controls=new QHBoxLayout;
     auto change=compactButton("修改");auto remove=compactButton("删除");auto restore=compactButton("还原默认");
     controls->addWidget(keyInput);controls->addWidget(change);controls->addWidget(remove);controls->addWidget(restore);
-    keys.body->addLayout(controls);
+    keys.body->addLayout(controls);keys.body->addStretch(0);
     connect(table,&QTableWidget::currentCellChanged,&d,[&](int row){selectRow(row);});
     auto updateShortcut=[&](int method){
         int row=table->currentRow();if(row<0)return;
