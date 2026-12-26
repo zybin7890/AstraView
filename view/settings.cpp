@@ -56,6 +56,7 @@ void booleanPreferences(Preferences &p,F field) {
     field("followMonitor",p.followMonitor);
 #endif
     field("autoRotate",p.autoRotate);field("rememberWindow",p.rememberWindow);
+    field("checkUpdates",p.checkUpdates);field("previewUpdates",p.previewUpdates);
     field("cover",p.cover);field("escapeQuit",p.escapeQuit);field("descending",p.descending);
     field("lockTop",p.lockTop);field("lockBottom",p.lockBottom);field("filmstrip",p.strip);
     field("animationInfo",p.animationInfo);field("hints",p.hints);field("miniTitle",p.miniTitle);
@@ -286,9 +287,13 @@ void Window::options() {
     const QStringList ends{"无操作","询问","转到首个文件","转到下一个文件夹"};
     general.choice("在最后/第一张图像上时的操作",draft.lastAction,ends);
     general.choice("在压缩包中最后/第一张图像上时的操作",draft.lastArchive,ends);
-    general.group("窗口设置");
-    general.toggle("记住上次窗口大小和位置",draft.rememberWindow);
-    general.toggle("保存最近打开的文件和文件夹路径",draft.remember);
+    general.group("更新设置");
+    auto checkUpdates=general.toggle("发现最新版本时通知我",draft.checkUpdates);
+    checkUpdates->setObjectName("checkUpdates");
+    checkUpdates->setToolTip("启动时每天最多检查一次，仅查询 AstraView 在 GitHub 上公开的版本信息，不会自动下载安装包。");
+    auto previewUpdates=general.toggle("包含测试版本",draft.previewUpdates);
+    previewUpdates->setObjectName("previewUpdates");
+    previewUpdates->setToolTip("手动检查和启动时检查都包含测试版本。");
 
     OptionPage appearance(pages);
     appearance.group("浏览设置");
@@ -431,7 +436,10 @@ void Window::options() {
     folders.group("快速归档");
     folders.paragraph("Insert 复制到第一个图片文件夹，Ctrl+Insert 移动。最多可设置 20 个文件夹。");
 
-    OptionPage other(pages);other.group("文件列表");
+    OptionPage other(pages);other.group("窗口设置");
+    other.toggle("记住上次窗口大小和位置",draft.rememberWindow);
+    other.toggle("保存最近打开的文件和文件夹路径",draft.remember);
+    other.group("文件列表");
     other.toggle("打开文件夹时同时浏览子文件夹",draft.recurse);
     other.choice("排序方式",draft.sort,{"文件名","修改日期","大小","类型","创建日期"});
     other.toggle("降序",draft.descending);

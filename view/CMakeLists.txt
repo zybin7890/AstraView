@@ -51,7 +51,8 @@ add_library(astra_view_ui STATIC
     window.cpp window.h
     commands.cpp chrome.cpp settings.cpp popups.cpp
 )
-target_link_libraries(astra_view_ui PUBLIC astra_view_engine Qt6::Widgets Qt6::Concurrent Qt6::PrintSupport)
+target_sources(astra_view_ui PRIVATE ../updates.cpp ../updates.h)
+target_link_libraries(astra_view_ui PUBLIC Qt6::Network astra_view_engine Qt6::Widgets Qt6::Concurrent Qt6::PrintSupport)
 if(Qt6_VERSION VERSION_GREATER_EQUAL 6.8)
     target_compile_definitions(astra_view_engine PUBLIC ASTRA_VIEW_GAINMAP)
     target_sources(astra_view_engine PRIVATE gainmap.cpp gainmap.h hdr.cpp hdr.h)

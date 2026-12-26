@@ -1,4 +1,5 @@
 #include "window.h"
+#include "../updates.h"
 #include "design.h"
 #include "filmstrip.h"
 #include "panels.h"
@@ -52,6 +53,7 @@ void Window::prepareActions() {
     recentMenu=menu("最近的文件","recentMenu");
     effectsMenu=menu("图片效果","effectsMenu");
     editMenu=menu("编辑","editMenu");
+    helpMenu=menu("帮助","helpMenu");
     auto action=[this](QMenu *m,const QString &id,const QString &name,const QStringList &keys,const std::function<void()> &fn) {
         auto a=act(id,name,keys,fn);
         if(m)m->addAction(a);
@@ -92,7 +94,8 @@ void Window::prepareActions() {
     act("hdr","HDR",{"Alt+H"},[this]{hdrInfo();});
     act("editor","用图像编辑器打开",{"Ctrl+E"},[this]{openEditor();});
     act("wallpaper","设为桌面壁纸…",{},[this]{wallpaper();});
-    act("guide","关于",{"F1"},[this]{shortcutGuide();});
+    action(helpMenu,"checkForUpdates","检查更新…",{},[this]{AstraUpdates::check(this,prefs.previewUpdates);});
+    action(helpMenu,"guide","关于",{"F1"},[this]{shortcutGuide();});
     act("quit","退出",{"X"},[this]{close();});
     act("pinTop","锁定菜单栏",{"\x60"},[this]{prefs.lockTop=!prefs.lockTop;popBar(true,bottomVisible);rearrange();refreshBars();});
     act("pinBottom","锁定控制栏",{"Shift+\x60","~"},[this]{prefs.lockBottom=!prefs.lockBottom;popBar(topVisible,true);rearrange();refreshBars();});
@@ -240,7 +243,9 @@ void Window::prepareActions() {
     contextMenu->addMenu(pictureMenu);contextMenu->addMenu(zoomMenu);contextMenu->addMenu(slideMenu);
     contextMenu->addMenu(bookmarkMenu);contextMenu->addMenu(copyMenu);
     contextMenu->addMenu(groupMenu);contextMenu->addMenu(editMenu);
-    add(contextMenu,{"exif","prompts","window","alwaysTop","","copy","paste","convert","settings","closeFile","quit"});
+    add(contextMenu,{"exif","prompts","window","alwaysTop","","copy","paste","convert","settings"});
+    contextMenu->addMenu(helpMenu);
+    add(contextMenu,{"closeFile","quit"});
     for(auto m:{fileMenu,contextMenu,pictureMenu,slideMenu,effectsMenu,zoomMenu,editMenu})
         connect(m,&QMenu::aboutToShow,this,&Window::refreshActions);
 }

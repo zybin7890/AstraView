@@ -1,4 +1,5 @@
 #include "window.h"
+#include "../updates.h"
 #include "design.h"
 #ifdef ASTRA_HAS_SHELL
 #include "astra_shell.h"
@@ -123,6 +124,7 @@ int main(int argc,char **argv) {
         }
     });
     window.show();
+    AstraUpdates::onLaunch(&window,config);
     if(!files.isEmpty())window.open(files);
     return app.exec();
 }

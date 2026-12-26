@@ -122,8 +122,10 @@ void Window::filePopup() {
     fileMenu->addAction(actions["sortPopup"]);
     auto rotation=pictureMenu->findChild<QMenu *>();
     if(rotation)fileMenu->addMenu(rotation);
-    for(auto id:{"imagePopup","hdr","zoomPopup","slidePopup","bookmarkPopup","exif","prompts","","copy","paste","reveal","editor","convert","libraryCopy","wallpaper","","guide","quit"})
+    for(auto id:{"imagePopup","hdr","zoomPopup","slidePopup","bookmarkPopup","exif","prompts","","copy","paste","reveal","editor","convert","libraryCopy","wallpaper",""})
         if(*id)fileMenu->addAction(actions[id]);else fileMenu->addSeparator();
+    fileMenu->addMenu(helpMenu);
+    fileMenu->addAction(actions["quit"]);
     connect(fileMenu,&QMenu::aboutToShow,this,[this]{
         auto sortName=QStringList{"名称","修改日期","大小","类型","创建日期"}[int(prefs.sort)];
         actions["sortPopup"]->setText("按"+sortName+"排序");

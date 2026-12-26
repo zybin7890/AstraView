@@ -120,7 +120,7 @@ class PreviewCanvas final : public QWidget {
         if(text.isEmpty() && content.image.isNull())text="正在生成预览…";
         const auto fm=details->fontMetrics();
         const auto descriptionText=[&](const QString &name) {
-            return QString("像素大小  %1\n文件名\n  %2\n文件大小  %3").arg(dimensions,name,bytes);
+            return QString("像素大小：%1\n文件名\n  %2\n文件大小：%3").arg(dimensions,name,bytes);
         };
         const auto full=text.isEmpty()?descriptionText(content.filename):text;
         setAccessibleDescription(full);
@@ -156,26 +156,27 @@ class PreviewCanvas final : public QWidget {
         update();
     }
 public:
-    explicit PreviewCanvas(QWidget *parent = nullptr) : QWidget(parent),pattern(12,12) {
+    explicit PreviewCanvas(QWidget *parent = nullptr) : QWidget(parent),pattern(12,10) {
         setObjectName("convertPreview");setAccessibleName("转换预览");
         setSizePolicy(QSizePolicy::Expanding,QSizePolicy::Expanding);setMinimumSize(200,145);
         pattern.fill(QColor("#393939"));
-        QPainter p(&pattern);p.fillRect(0,0,6,6,QColor("#313131"));p.fillRect(6,6,6,6,QColor("#313131"));
+        QPainter p(&pattern);p.fillRect(0,0,6,5,QColor("#313131"));p.fillRect(6,5,6,5,QColor("#313131"));
         description=new QFrame(this);description->setObjectName("previewDetails");
-        description->setStyleSheet("#previewDetails{border:1px solid #676767; background:rgba(42,42,42,239); border-radius:12px;}");
-        auto l=new QVBoxLayout(description);l->setContentsMargins(8,8,8,9);l->setSpacing(6);
+        description->setStyleSheet("#previewDetails{border:1px solid #676767; background:#2c2c2c; border-radius:12px;}");
+        auto l=new QVBoxLayout(description);l->setContentsMargins(7,8,7,9);l->setSpacing(6);
         heading=new QHBoxLayout;heading->setSpacing(10);
         title=label("预览","font-size:12px;font-weight:600;");
         heading->addWidget(title);heading->addStretch();
         zoomText=label("","font-size:12px;color:#c5c5c5;");zoomText->setObjectName("previewZoom");
         heading->addWidget(zoomText);l->addLayout(heading);
-        auto line=divider(true);line->setStyleSheet("background:#888888");l->addWidget(line);
+        auto body=new QVBoxLayout;body->setSpacing(2);
+        auto line=divider(true);line->setStyleSheet("background:#888888");body->addWidget(line);
         details=label("正在生成预览…","font-size:12px;color:#fff;");
         details->setTextFormat(Qt::RichText);
         details->setAlignment(Qt::AlignTop|Qt::AlignLeft);
         details->setTextInteractionFlags(Qt::TextSelectableByMouse);
         details->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Expanding);
-        l->addWidget(details,1);
+        body->addWidget(details,1);l->addLayout(body,1);
         bottom=divider(true);bottom->setStyleSheet("background:#888888");l->addWidget(bottom);
         fitRow=new QHBoxLayout;fitRow->addStretch();fit=new QCheckBox("适合窗口大小");
         fit->setObjectName("previewFit");fit->setCursor(Qt::PointingHandCursor);fitRow->addWidget(fit);l->addLayout(fitRow);
@@ -207,7 +208,7 @@ public:
             description->layout()->setSpacing(compact?4:6);
         }
         const int w=compact?width()-16:298;
-        description->setGeometry(width()-w-8,6,w,compact?66:198);
+        description->setGeometry(width()-w-(compact?8:7),6,w,compact?66:198);
         describe();place();
     }
     void mousePressEvent(QMouseEvent *e) override {
@@ -298,6 +299,7 @@ Converter::Converter(QWidget *owner,const QList<Entry> &items,int current,const 
     auto fields=new QVBoxLayout(form);fields->setContentsMargins(0,0,4,18);fields->setSpacing(5);
     area->setWidget(form);left->addWidget(area,8);
     auto angle=group(fields,"旋转");
+    angle->setContentsMargins(10,3,10,3);
     rotation=new QButtonGroup(this);
     const QStringList angles{"不旋转","逆时针旋转 90°","顺时针旋转 90°","旋转 180°","根据 EXIF 信息自动旋转"};
     for(int i=0;i<angles.size();++i) {
@@ -305,7 +307,7 @@ Converter::Converter(QWidget *owner,const QList<Entry> &items,int current,const 
         radio->setFixedHeight(26);radio->setCursor(Qt::PointingHandCursor);angle->addWidget(radio);
         rotation->addButton(radio,i);radio->setChecked(i==4);
     }
-    fields->addSpacing(9);
+    fields->addSpacing(13);
     auto size=group(fields,"裁剪");size->setContentsMargins(12,16,10,16);size->setSpacing(9);
     resizeMode=new Combo;resizeMode->setObjectName("resizeMode");
     resizeMode->addItems({"不裁剪","保持原比例","适合宽度","适合高度","居中裁剪","拉伸","添加白色填充"});
@@ -335,7 +337,7 @@ Converter::Converter(QWidget *owner,const QList<Entry> &items,int current,const 
     }
     enlarge=new QCheckBox("按指定尺寸放大小图像");size->addWidget(enlarge);
     fields->addSpacing(9);
-    auto encoding=group(fields,"格式设置");encoding->setContentsMargins(12,10,12,16);encoding->setSpacing(7);
+    auto encoding=group(fields,"格式设置");encoding->setContentsMargins(12,10,12,16);encoding->setSpacing(8);
     format=new Combo;format->setObjectName("format");format->addItem("自动",QString("auto"));
     for(auto f:writeFormats())format->addItem(f=="jpg"?"JPEG":f.toUpper(),f);
     quality=new Stepper;quality->setObjectName("quality");quality->setRange(1,100);quality->setValue(80);
@@ -348,7 +350,7 @@ Converter::Converter(QWidget *owner,const QList<Entry> &items,int current,const 
     progressive=formatMenu->addAction("渐进式显示");progressive->setCheckable(true);
     optimize=formatMenu->addAction("优化编码表");optimize->setCheckable(true);
     auto option=[&](QString text,QWidget *widget) {
-        auto row=new QHBoxLayout;auto l=label(text);l->setFixedWidth(79);widget->setAccessibleName(text);
+        auto row=new QHBoxLayout;auto l=label(text+"：");l->setFixedWidth(79);widget->setAccessibleName(text);
         row->addWidget(l);row->addWidget(widget);widget->setFixedWidth(121);
         if(widget==format)row->addWidget(formatSettings);
         row->addStretch();encoding->addLayout(row);

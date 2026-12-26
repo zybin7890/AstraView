@@ -59,7 +59,7 @@ Windows 11 x64 可选当前用户安装包或便携 ZIP。便携版请完整解�
 Debian 13 amd64 下载 DEB 后，在下载目录运行以下命令。
 
 ```sh
-sudo apt install ./astraview_1.8.0_amd64.deb
+sudo apt install ./astraview_1.9.0_amd64.deb
 ```
 
 请启用 Debian 13 安全更新源。BPG 解码使用系统的 libde265-0 1.1.3-0+deb13u1 或更新版本，JPEG XR 使用 libjxr0t64，相机 RAW 使用 libraw23t64 0.21.4-2+deb13u1 或更新版本。
@@ -69,3 +69,9 @@ sudo apt install ./astraview_1.8.0_amd64.deb
 ## 许可
 
 [自有代码许可](LICENSE) 允许非商业使用和修改。商业用途、部分或完整的 Rust 改写需另获书面许可。[第三方组件](THIRD_PARTY.md) 各自沿用原许可。
+
+## 版本通知
+
+在帮助菜单中选择“检查更新”，即可查询 [GitHub 发布页](https://github.com/zybin7890/AstraView/releases)上的版本。默认只显示正式版。打开设置中的“包含测试版本”也能看到预发布版本。
+
+自动检查默认关闭。启用“发现最新版本时通知我”后，程序启动时会在后台查询公开的 GitHub 版本列表，最多每 24 小时一次。查询不发送文件名或文件内容。查看发布页、下载和安装均由你决定。

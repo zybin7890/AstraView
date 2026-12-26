@@ -880,6 +880,55 @@ private slots:
         QVERIFY(w.prefs.escapeQuit);QCOMPARE(w.prefs.lastAction,2);
         w.close();
     }
+    void updatePreferences() {
+        const auto config=dir.filePath("update-settings.ini");
+        const auto edit=[](Window &window,bool apply,bool previewOnly) {
+            bool changed=false;
+            QTimer inspect;
+            connect(&inspect,&QTimer::timeout,&window,[&]{
+                auto dialog=qobject_cast<QDialog *>(qApp->activeModalWidget());
+                if(!dialog)return;
+                inspect.stop();
+                auto automatic=dialog->findChild<QCheckBox *>("checkUpdates");
+                auto previews=dialog->findChild<QCheckBox *>("previewUpdates");
+                auto ok=dialog->findChild<QPushButton *>("settingsApply");
+                if(!automatic || !previews || !ok || !automatic->isVisible() || !previews->isVisible() ||
+                   automatic->isChecked()!=window.prefs.checkUpdates || previews->isChecked()!=window.prefs.previewUpdates) {
+                    dialog->reject();return;
+                }
+                if(!previewOnly)QTest::mouseClick(automatic,Qt::LeftButton);
+                QTest::mouseClick(previews,Qt::LeftButton);
+                const bool expected=previewOnly?window.prefs.checkUpdates:!window.prefs.checkUpdates;
+                changed=automatic->isChecked()==expected &&
+                        previews->isChecked()!=window.prefs.previewUpdates;
+                if(apply)QTest::mouseClick(ok,Qt::LeftButton);
+                else QTest::keyClick(dialog,Qt::Key_Escape);
+            });
+            inspect.start(40);window.options();return changed;
+        };
+        {
+            Window w(config);w.show();
+            QVERIFY(!w.prefs.checkUpdates && !w.prefs.previewUpdates);
+            auto action=w.findChild<QAction *>("checkForUpdates");
+            QVERIFY(action && w.helpMenu->actions().contains(action));
+            QVERIFY(w.fileMenu->actions().contains(w.helpMenu->menuAction()));
+            QVERIFY(edit(w,true,false));
+            QVERIFY(w.prefs.checkUpdates && w.prefs.previewUpdates);
+            QVERIFY(edit(w,false,false));
+            QVERIFY(w.prefs.checkUpdates && w.prefs.previewUpdates);
+            QSettings saved(config,QSettings::IniFormat);
+            QVERIFY(saved.value("checkUpdates").toBool());
+            QVERIFY(saved.value("previewUpdates").toBool());
+            w.close();
+        }
+        Window reopened(config);reopened.show();
+        QVERIFY(reopened.prefs.checkUpdates && reopened.prefs.previewUpdates);
+        QVERIFY(edit(reopened,true,true));
+        QSettings saved(config,QSettings::IniFormat);
+        QVERIFY(saved.value("checkUpdates").toBool());
+        QVERIFY(!saved.value("previewUpdates",true).toBool());
+        reopened.close();
+    }
     void converterDropAndZoom() {
         Converter dialog(nullptr,{fromPath(first)},0,Effects{},true);
         dialog.show();QVERIFY(QTest::qWaitForWindowExposed(&dialog));

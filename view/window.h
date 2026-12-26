@@ -33,6 +33,7 @@ struct Preferences {
     bool followMonitor=false;
     bool archivePosition=true, keepAdjustments=false, remember=true, escapeQuit=true;
     bool confirmDelete=true, snap=true, singleInstance=false, pinned=false;
+    bool checkUpdates=false, previewUpdates=false;
     bool menuEdit=true, menuGroup=true, menuBookmark=true, menuNav=true, menuSlideshow=true;
     bool lockTop=false, lockBottom=false, strip=false, miniTitle=false;
     bool animationInfo=true, hints=true, autoRotate=true, rememberWindow=true;
@@ -110,7 +111,7 @@ private:
     QToolButton *turnLeft=nullptr,*turnRight=nullptr;
     QMenu *fileMenu=nullptr,*contextMenu=nullptr,*zoomMenu=nullptr,*pictureMenu=nullptr,*groupMenu=nullptr,
           *bookmarkMenu=nullptr,*copyMenu=nullptr,*slideMenu=nullptr,*sortMenu=nullptr,*navMenu=nullptr,
-          *recentMenu=nullptr,*effectsMenu=nullptr,*editMenu=nullptr;
+          *recentMenu=nullptr,*effectsMenu=nullptr,*editMenu=nullptr,*helpMenu=nullptr;
     QHash<QString,QAction *> actions;
     bool topVisible=true,bottomVisible=false;
     bool showControls=true, showCaption=true;
