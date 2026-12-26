@@ -1,53 +1,120 @@
 #pragma once
+#include "source.h"
+
+#include <QCheckBox>
 #include <QColor>
+#include <QComboBox>
 #include <QIcon>
+#include <QSpinBox>
 #include <QToolButton>
 #include <QWidget>
-#include <QComboBox>
-#include <QSpinBox>
-#include <QCheckBox>
-#include "source.h"
 
 class QLabel;
 class QPainter;
 
-namespace view {
-inline const QColor accent("#79beff"), light("#f1f1f1"), muted("#b8bec5");
-enum class Glyph {
-    Open, Folder, Back, Forward, First, Last, Grid, Strip, View, Width, Actual, Fit, Double,
-    Vertical, Sort, Full, ExitFull, Minus, Plus, Rotate, Flip, RotateL, Info, Save, Convert,
-    Heart, Sliders, Play, Pause, PreviousFrame, NextFrame, Close, More, Down, Reset, Crop,
-    Copy, Paste, Print, Remove, Settings, Dots, Clock, Pin, File, Help, Check, Search, Trash,
-    Keyboard, Mouse, Globe, Bookmark, Palette, Text, Rename, List, Hdr, ImageFit
+namespace view
+{
+inline const QColor accent ( "#79beff" ), light ( "#f1f1f1" ), muted ( "#b8bec5" );
+enum class Glyph
+{
+    Open,
+    Folder,
+    Back,
+    Forward,
+    First,
+    Last,
+    Grid,
+    Strip,
+    View,
+    Width,
+    Actual,
+    Fit,
+    Double,
+    Vertical,
+    Sort,
+    Full,
+    ExitFull,
+    Minus,
+    Plus,
+    Rotate,
+    Flip,
+    RotateL,
+    Info,
+    Save,
+    Convert,
+    Heart,
+    Sliders,
+    Play,
+    Pause,
+    PreviousFrame,
+    NextFrame,
+    Close,
+    More,
+    Down,
+    Reset,
+    Crop,
+    Copy,
+    Paste,
+    Print,
+    Remove,
+    Settings,
+    Dots,
+    Clock,
+    Pin,
+    File,
+    Help,
+    Check,
+    Search,
+    Trash,
+    Keyboard,
+    Mouse,
+    Globe,
+    Bookmark,
+    Palette,
+    Text,
+    Rename,
+    List,
+    Hdr,
+    ImageFit
 };
-QIcon icon(Glyph glyph, QColor color = light);
-QToolButton *tool(Glyph, const QString &name, const QString &tip, int side = 36);
-QLabel *label(const QString &text, const QString &style = {});
-QWidget *divider(bool horizontal = false);
-void styleApp();
-void darkTitleBar(QWidget *);
-Secret passwordPrompt(QWidget *,const QString &archive,bool retry);
-class Switch final : public QCheckBox {
+QIcon        icon ( Glyph glyph, QColor color = light );
+QToolButton* tool ( Glyph, const QString& name, const QString& tip, int side = 36 );
+QLabel*      label ( const QString& text, const QString& style = {} );
+QWidget*     divider ( bool horizontal = false );
+void         styleApp ();
+void         darkTitleBar ( QWidget* );
+Secret       passwordPrompt ( QWidget*, const QString& archive, bool retry );
+class Switch final : public QCheckBox
+{
     qreal position;
+
 public:
-    explicit Switch(bool value,QWidget *owner=nullptr);
-    void paintEvent(QPaintEvent *) override;
+    explicit Switch ( bool value, QWidget* owner = nullptr );
+    void paintEvent ( QPaintEvent* ) override;
+
 protected:
-    bool hitButton(const QPoint &p) const override {return rect().contains(p);}
+    bool hitButton ( const QPoint& p ) const override
+    {
+        return rect ().contains ( p );
+    }
 };
-class Combo final : public QComboBox {
+class Combo final : public QComboBox
+{
 public:
-    explicit Combo(QWidget *parent=nullptr);
-    void paintEvent(QPaintEvent *) override;
-    void showPopup() override;
+    explicit Combo ( QWidget* parent = nullptr );
+    void paintEvent ( QPaintEvent* ) override;
+    void showPopup () override;
+
 protected:
-    void wheelEvent(QWheelEvent *) override;
+    void wheelEvent ( QWheelEvent* ) override;
 };
-class Stepper final : public QSpinBox {
+class Stepper final : public QSpinBox
+{
 public:
-    explicit Stepper(QWidget *parent=nullptr);
-    void paintEvent(QPaintEvent *) override;
+    explicit Stepper ( QWidget* parent = nullptr );
+    void paintEvent ( QPaintEvent* ) override;
+
 protected:
-    void wheelEvent(QWheelEvent *) override;
+    void wheelEvent ( QWheelEvent* ) override;
 };
 } // namespace view
