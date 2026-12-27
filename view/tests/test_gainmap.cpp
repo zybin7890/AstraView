@@ -17,6 +17,7 @@
 #include <QTemporaryDir>
 #include <QtEndian>
 #include <QTest>
+#include <tuple>
 
 namespace view::hdr
 {
@@ -120,6 +121,59 @@ QImage gray ( QSize size, int code, bool mono = false )
     image.fill ( mono ? code : qRgb ( code, code, code ) );
     return image;
 }
+QByteArray appleXmp ( QByteArray ratio = {}, bool attributes = false )
+{
+    constexpr char id[] = "http://ns.adobe.com/xap/1.0/";
+    QByteArray     xml  = R"(<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">)"
+                          R"(<rdf:Description xmlns:p="http://ns.apple.com/pixeldatainfo/1.0/")"
+                          R"( xmlns:a="http://ns.apple.com/HDRGainMap/1.0/" )";
+    if ( !attributes )
+        xml += ">";
+    const auto add = [ & ] ( QByteArray key, QByteArray value )
+    {
+        xml += attributes ? key + "=\"" + value + "\" " : "<" + key + ">" + value + "</" + key + ">";
+    };
+    add ( "p:AuxiliaryImageType", "urn:com:apple:photo:2020:aux:hdrgainmap" );
+    add ( "a:HDRGainMapVersion", ratio.isEmpty () ? "65536" : "131072" );
+    if ( !ratio.isEmpty () )
+        add ( "a:HDRGainMapHeadroom", ratio );
+    if ( attributes )
+        xml += ">";
+    xml += "</rdf:Description></rdf:RDF>";
+    return app ( char ( 0xe1 ), QByteArray ( id, sizeof ( id ) ) + xml );
+}
+QByteArray makerExif ( int a = 1, int b = 0, int divisor = 1, bool little = false )
+{
+    auto note = QByteArray ( "Apple iOS\0\0\1MM", 14 ) + be16 ( 2 );
+    note += be16 ( 33 ) + be16 ( 10 ) + be32 ( 1 ) + be32 ( 44 );
+    note += be16 ( 48 ) + be16 ( 10 ) + be32 ( 1 ) + be32 ( 52 ) + be32 ( 0 );
+    note += be32 ( a ) + be32 ( 1 ) + be32 ( b ) + be32 ( divisor );
+    const auto tiff = little
+                        ? QByteArray::fromHex (
+                              "49492a0008000000010069870400010000001a0000000000000001007c9207003c0000002c00000000000000"
+                          )
+                        : QByteArray::fromHex (
+                              "4d4d002a00000008000187690004000000010000001a000000000001927c00070000003c0000002c00000000"
+                          );
+    return app ( char ( 0xe1 ), QByteArray ( "Exif\0\0", 6 ) + tiff + note );
+}
+QByteArray applePair (
+    const QImage& base,
+    const QImage& map,
+    QByteArray    packet,
+    QByteArray    exif  = {},
+    bool          stale = false
+)
+{
+    QByteArray first = jpeg ( base ), second = jpeg ( map );
+    first.insert ( 2, exif );
+    second.insert ( 2, packet );
+    const int start = first.size () + mpf ( 0, 0 ).size ();
+    first.insert ( 2, mpf ( start, second.size () ) );
+    if ( stale )
+        first.replace ( 64, 4, be32 ( start + 70 ) );
+    return first + second;
+}
 QByteArray stepMeta ()
 {
     return xmp (
@@ -210,6 +264,98 @@ private slots:
         QCOMPARE ( photo.gain.cost ( photo.image ), photo.gain.samples.sizeInBytes () );
     }
 
+    void appleReference ()
+    {
+        const auto    base   = gray ( { 112, 16 }, 128 );
+        auto          map    = gray ( { 56, 8 }, 0, true );
+        constexpr int code[] = { 0, 20, 21, 64, 128, 192, 255 };
+        for ( int y = 0; y < 8; ++y )
+            for ( int x = 0; x < 56; ++x )
+                map.scanLine ( y )[ x ] = code[ x / 8 ];
+        // Independent double-precision values for Rec.709 gain samples around
+        // the knee. New XMP overrides the 8x headroom in the old MakerNote.
+        constexpr double oldRef[]  = { .547746, .6145734, .6177058, .8492792, 1.5503242, 2.7250846, 4.3819682 };
+        constexpr double newRef[]  = { .547746, .5814727, .5830535, .6999248, 1.0537305, 1.6466124, 2.4828138 };
+        constexpr double limited[] = { .547746, .5572928, .5577403, .5908222, .6909715, .8587944, 1.095492 };
+        constexpr int    mapped[]  = { 32896, 34689, 34771, 40214, 51922, 58307, 61174 };
+        for ( bool recent : { false, true } )
+        {
+            const auto bytes =
+                applePair ( base, map, recent ? appleXmp ( "4.532783" ) : appleXmp (), makerExif (), true );
+            const auto  file  = write ( recent ? "new.jpg" : "old.jpg", bytes );
+            const auto  photo = readPhoto ( file );
+            const auto& gain  = photo.gain;
+            QVERIFY ( gain.apple && gain.valid () );
+            QCOMPARE ( photo.image, QImage::fromData ( bytes, "JPEG" ) );
+            QCOMPARE ( compose ( gain, {} ), photo.image );
+            QVERIFY ( !readPhoto ( file, true, 24 ).gain.valid () );
+            QVERIFY ( std::abs ( gain.capacityMax - ( recent ? std::log2 ( 4.532783 ) : 3. ) ) < 1e-6 );
+            const auto full    = compose ( gain, enabled, Output::ScRgb );
+            const auto partial = compose ( gain, enabled, Output::ScRgb, nullptr, 203, 406 );
+            const auto sdr     = compose ( gain, enabled );
+            for ( int i = 0; i < 7; ++i )
+            {
+                const int x = 16 * i + 8;
+                QVERIFY ( std::abs ( channel ( full, x ) - ( recent ? newRef : oldRef )[ i ] ) < .003 );
+                QVERIFY ( std::abs ( channel ( partial, x ) - limited[ i ] ) < .001 );
+                if ( !recent )
+                    QVERIFY ( std::abs ( sdr.pixelColor ( x, 0 ).rgba64 ().red () - mapped[ i ] ) < 5 );
+            }
+        }
+    }
+    void appleMetadata ()
+    {
+        const auto base = gray ( { 80, 16 }, 128 );
+        const auto map  = gray ( { 40, 8 }, 128, true );
+        for (
+            const auto& [ a, b, d, stops ] :
+            { std::tuple{ 0, 1, 100, 1.6 },
+                std::tuple{ 0, 1, 2, 1.5505 },
+                std::tuple{ 1, 0, 1, 3.0 },
+                std::tuple{ 1, 1, 1, 2.0 } }
+        )
+        {
+            auto img = applePair ( base, map, appleXmp (), makerExif ( a, b, d, true ) );
+            auto p   = readPhoto ( write ( "little.jpg", img ) );
+            QVERIFY ( p.gain.apple && std::abs ( p.gain.capacityMax - stops ) < .00001 );
+        }
+        auto rotated = readPhoto ( write ( "rot.jpg", applePair ( base, map, appleXmp ( "4", true ), exif90 () ) ) );
+        QVERIFY ( rotated.gain.apple );
+        QCOMPARE ( rotated.gain.samples.size (), QSize ( 8, 40 ) );
+        QCOMPARE ( rotated.image.size (), QSize ( 16, 80 ) );
+        auto badOffset = makerExif ();
+        badOffset.replace ( badOffset.size () - 24, 4, be32 ( 0xfffffff0 ) );
+        auto wrongRole = appleXmp ( "2" );
+        wrongRole.replace ( "hdrgainmap", "otherimage" );
+        auto unknown = appleXmp ( "2" );
+        unknown.replace ( "131072", "131073" );
+        auto duplicate = appleXmp ( "2", true );
+        duplicate.replace ( "p:AuxiliaryImageType", "a:HDRGainMapHeadroom" );
+        auto      wrongBoundary = applePair ( base, map, appleXmp ( "2" ), {}, true );
+        const int offset        = 10 + qFromBigEndian<quint32> ( wrongBoundary.constData () + 84 );
+        wrongBoundary.insert ( offset, ' ' );
+        wrongBoundary.replace ( 84, 4, be32 ( offset + 1 - 10 ) );
+        for (
+            const auto& bytes :
+            { applePair ( base, map, appleXmp () ),
+                applePair ( base, map, appleXmp (), makerExif ( 1, 0, 0 ) ),
+                applePair ( base, map, appleXmp (), badOffset ),
+                applePair ( base, map, appleXmp ( "NaN" ), makerExif () ),
+                applePair ( base, map, appleXmp ( "1" ) ),
+                applePair ( base, map, wrongRole ),
+                applePair ( base, map, unknown ),
+                applePair ( base, map, duplicate ),
+                applePair ( base, gray ( { 40, 8 }, 128 ), appleXmp ( "2" ) ),
+                applePair ( base, gray ( { 16, 16 }, 128, true ), appleXmp ( "2" ) ),
+                wrongBoundary }
+        )
+        {
+            const auto photo = readPhoto ( write ( "rejected.jpg", bytes ) );
+            QVERIFY ( !photo.gain.valid () );
+            QCOMPARE ( photo.image, QImage::fromData ( bytes, "JPEG" ) );
+            QVERIFY ( !photo.image.isNull () );
+        }
+    }
     void rgbArrays ()
     {
         auto metadata = xmp (
@@ -380,9 +526,19 @@ private slots:
             QCOMPARE ( p.image, QImage::fromData ( file, "JPEG" ) );
         }
     }
+    void archiveAndConversion_data ()
+    {
+        QTest::addColumn<bool> ( "apple" );
+        QTest::newRow ( "Adobe" ) << false;
+        QTest::newRow ( "Apple" ) << true;
+    }
     void archiveAndConversion ()
     {
-        const auto file = write ( "双向样例.jpg", steps () );
+        QFETCH ( bool, apple );
+        const auto file = write (
+            "双向样例.jpg",
+            apple ? applePair ( gray ( { 80, 16 }, 128 ), gray ( { 40, 8 }, 128, true ), appleXmp ( "4" ) ) : steps ()
+        );
         Conversion options;
         options.destination = dir.path ();
         auto out            = convertOne ( file, options );
@@ -403,8 +559,13 @@ private slots:
         QCOMPARE ( compose ( photo.gain, enabled ), compose ( readPhoto ( file ).gain, enabled ) );
     }
 
+    void editor_data ()
+    {
+        archiveAndConversion_data ();
+    }
     void editor ()
     {
+        QFETCH ( bool, apple );
         auto base = gray ( { 768, 432 }, 128 );
         auto map  = gray ( { 192, 108 }, 0, true );
         for ( int y = 0; y < base.height (); ++y )
@@ -430,7 +591,10 @@ private slots:
                 if ( !( x % 4 || y % 4 ) )
                     map.scanLine ( y / 4 )[ x / 4 ] = quint8 ( ( .2 + .8 * f ) * ( 1. - v * .4 ) * 255 );
             }
-        auto   entry = write ( "preview.jpg", pairJpeg ( base, map, stepMeta () ) );
+        auto entry = write (
+            "preview.jpg",
+            apple ? applePair ( base, map, appleXmp ( "4.532783" ) ) : pairJpeg ( base, map, stepMeta () )
+        );
         Window window ( dir.filePath ( "view.ini" ) );
         window.show ();
         window.open ( { entry.path } );
@@ -476,12 +640,15 @@ private slots:
                         return;
                     }
                     ok = gain->isChecked () && info->text ().contains ( "192 × 108" )
+                      && info->text ().contains ( apple ? "Apple HDRGainMap" : "XMP" )
                       && exposure->value () == ( pass ? 6 : 0 );
                     if ( !pass )
                     {
                         const auto shots = qEnvironmentVariable ( "ASTRA_VIEW_SHOTS" );
                         if ( !shots.isEmpty () )
-                            ok &= dialog->grab ().save ( QDir ( shots ).filePath ( "gain-editor.png" ) );
+                            ok &= dialog->grab ().save (
+                                QDir ( shots ).filePath ( apple ? "apple-editor.png" : "gain-editor.png" )
+                            );
                         QTest::mouseClick ( gain, Qt::LeftButton );
                         ok &= !gain->isChecked () && !exposure->isEnabled ();
                         QTest::mouseClick ( gain, Qt::LeftButton );

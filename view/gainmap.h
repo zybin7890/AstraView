@@ -16,11 +16,15 @@ struct GainMap
     };
     std::array<Channel, 3> channels;
     float                  capacityMin = 0, capacityMax = 0;
-    bool                   iso = false, useBaseColor = true;
+    bool                   iso = false, apple = false, useBaseColor = true;
     QImage                 samples, base, sdr; // base precedes optional SDR color management; images share storage.
     bool                   valid () const
     {
         return !samples.isNull ();
+    }
+    QString title () const
+    {
+        return apple ? "Apple HDR JPEG" : "Ultra HDR JPEG";
     }
     QString   description () const;
     qsizetype cost ( const QImage& displayed ) const;

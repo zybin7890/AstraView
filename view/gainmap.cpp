@@ -22,8 +22,8 @@ constexpr auto itemNs      = u"http://ns.google.com/photos/1.0/container/item/";
 constexpr auto rdfNs       = u"http://www.w3.org/1999/02/22-rdf-syntax-ns#";
 struct Headers
 {
-    QByteArrayView xmp, iso, mpf;
-    qsizetype      tiffStart = 0;
+    QByteArrayView xmp, iso, mpf, apple, exif;
+    qsizetype      tiffStart = 0, scanStart = 0;
 };
 Headers headers ( QByteArrayView bytes )
 {
@@ -41,17 +41,26 @@ Headers headers ( QByteArrayView bytes )
         if ( pos + 3 > bytes.size () )
             break;
         const auto marker = quint8 ( bytes[ pos++ ] );
-        if ( marker == 0xda || marker == 0xd9 )
+        if ( marker == 0xd9 )
             break;
         const auto size = qFromBigEndian<quint16> ( bytes.data () + pos );
         if ( size < 2 || pos + size > bytes.size () )
             break;
+        if ( marker == 0xda )
+        {
+            result.scanStart = pos + size;
+            break;
+        }
         const auto part = bytes.sliced ( pos + 2, size - 2 );
         if ( marker == 0xe1 && part.startsWith ( QByteArrayView ( xmp, sizeof ( xmp ) ) ) )
         {
             if ( part.contains ( "http://ns.adobe.com/hdr-gain-map/1.0/" ) )
                 result.xmp = part.sliced ( sizeof ( xmp ) );
+            if ( part.contains ( "http://ns.apple.com/HDRGainMap/1.0/" ) )
+                result.apple = part.sliced ( sizeof ( xmp ) );
         }
+        else if ( marker == 0xe1 && part.startsWith ( QByteArrayView ( "Exif\0\0", 6 ) ) )
+            result.exif = part.sliced ( 6 );
         else if ( marker == 0xe2 && part.startsWith ( QByteArrayView ( iso, sizeof ( iso ) ) ) )
         {
             result.iso = part.sliced ( sizeof ( iso ) );
@@ -66,9 +75,152 @@ Headers headers ( QByteArrayView bytes )
     return result;
 }
 
+// Apple iOS MakerNote is a big-endian directory even inside little-endian
+// Exif. Its offsets start at the MakerNote signature, not at the outer TIFF.
+// Only follow IFD0 -> ExifIFD -> MakerNote. Missing rationals are not zero.
+float appleStops ( QByteArrayView tiff )
+{
+    if ( tiff.size () < 8 || !( tiff.startsWith ( "II" ) || tiff.startsWith ( "MM" ) ) )
+        return 0;
+    bool       le  = tiff.startsWith ( "II" );
+    const auto u16 = [ & ] ( qsizetype p )
+    {
+        return le ? qFromLittleEndian<quint16> ( tiff.data () + p ) : qFromBigEndian<quint16> ( tiff.data () + p );
+    };
+    const auto u32 = [ & ] ( qsizetype p )
+    {
+        return le ? qFromLittleEndian<quint32> ( tiff.data () + p ) : qFromBigEndian<quint32> ( tiff.data () + p );
+    };
+    const auto field = [ & ] ( qint64 dir, int id, int type ) -> qsizetype
+    {
+        if ( dir < 8 || dir > tiff.size () - 2 )
+            return 0;
+        int count = u16 ( dir );
+        if ( dir + 2 + 12 * count + 4 > tiff.size () )
+            return 0;
+        qsizetype hit = 0;
+        for ( int i = 0; i < count; ++i )
+        {
+            const auto p = dir + 2 + 12 * i;
+            if ( u16 ( p ) == id )
+            {
+                if ( hit || u16 ( p + 2 ) != type || ( type != 7 && u32 ( p + 4 ) != 1 ) )
+                    return 0;
+                hit = p;
+            }
+        }
+        return hit;
+    };
+    const auto exif  = u16 ( 2 ) == 42 ? field ( u32 ( 4 ), 0x8769, 4 ) : 0;
+    const auto maker = exif ? field ( u32 ( exif + 8 ), 0x927c, 7 ) : 0;
+    if ( !maker )
+        return 0;
+    const qint64 pos = u32 ( maker + 8 ), length = u32 ( maker + 4 );
+    if ( pos + length > tiff.size () )
+        return 0;
+    tiff = tiff.sliced ( pos, length );
+    if ( !tiff.startsWith ( QByteArrayView ( "Apple iOS\0\0\1MM", 14 ) ) )
+        return 0;
+    le                  = false;
+    const auto rational = [ & ] ( int tag, double& value )
+    {
+        const auto p = field ( 14, tag, 10 );
+        if ( !p )
+            return false;
+        const qint64 offset = u32 ( p + 8 );
+        if ( offset < 16 + 12 * u16 ( 14 ) + 4 || offset + 8 > tiff.size () )
+            return false;
+        const auto divisor = qint32 ( u32 ( offset + 4 ) );
+        if ( divisor <= 0 )
+            return false;
+        value = double ( qint32 ( u32 ( offset ) ) ) / divisor;
+        return true;
+    };
+    double a, b;
+    if ( !rational ( 33, a ) || !rational ( 48, b ) )
+        return 0;
+    // https://developer.apple.com/documentation/appkit/applying-apple-hdr-effect-to-your-photos
+    if ( a < 1 )
+        return float ( b <= .01 ? 1.8 - 20 * b : 1.601 - .101 * b );
+    return float ( b <= .01 ? 3 - 70 * b : 2.303 - .303 * b );
+}
+
+bool fromApple ( QByteArrayView data, QByteArrayView exif, GainMap& map )
+{
+    constexpr auto appleNs = u"http://ns.apple.com/HDRGainMap/1.0/";
+    constexpr auto infoNs  = u"http://ns.apple.com/pixeldatainfo/1.0/";
+    while ( data.endsWith ( '\0' ) )
+        data.chop ( 1 );
+    QXmlStreamReader xml ( QByteArray::fromRawData ( data.data (), data.size () ) );
+    xml.setEntityExpansionLimit ( 64 );
+    QString    type, version, ratio;
+    const auto field = [ & ] ( QStringView ns, QStringView name ) -> QString*
+    {
+        if ( ns == infoNs && name == u"AuxiliaryImageType" )
+            return &type;
+        if ( ns == appleNs && name == u"HDRGainMapVersion" )
+            return &version;
+        if ( ns == appleNs && name == u"HDRGainMapHeadroom" )
+            return &ratio;
+        return nullptr;
+    };
+    // Require the role and version on the same RDF description.
+    while ( !xml.atEnd () )
+    {
+        const auto token = xml.readNext ();
+        if ( token == QXmlStreamReader::DTD || token == QXmlStreamReader::EntityReference )
+            return false;
+        if ( !xml.isStartElement () || xml.namespaceUri () != rdfNs || xml.name () != u"Description" )
+            continue;
+        const bool found = !version.isEmpty ();
+        for ( const auto& a : xml.attributes () )
+            if ( auto dst = field ( a.namespaceUri (), a.name () ) )
+            {
+                if ( found || !dst->isEmpty () || a.value ().trimmed ().isEmpty () )
+                    return false;
+                *dst = a.value ().trimmed ().toString ();
+            }
+        while ( xml.readNextStartElement () )
+        {
+            if ( auto dst = field ( xml.namespaceUri (), xml.name () ) )
+            {
+                if ( found || !dst->isEmpty () )
+                    return false;
+                *dst = xml.readElementText ().trimmed ();
+                if ( dst->isEmpty () )
+                    return false;
+            }
+            else
+                xml.skipCurrentElement ();
+        }
+        if ( version.isEmpty () != type.isEmpty () || ( version.isEmpty () && !ratio.isEmpty () ) )
+            return false;
+    }
+    if ( xml.hasError () || type != "urn:com:apple:photo:2020:aux:hdrgainmap" )
+        return false;
+    if ( version == "131072" )
+    {
+        bool       ok;
+        const auto headroom = ratio.toFloat ( &ok );
+        if ( !ok || !std::isfinite ( headroom ) || headroom <= 1 )
+            return false;
+        map.capacityMax = std::log2 ( headroom );
+    }
+    else if ( version == "65536" && ratio.isEmpty () )
+        map.capacityMax = appleStops ( exif );
+    else
+        return false;
+    if ( !( map.capacityMax > 0 && map.capacityMax <= 32 ) )
+        return false;
+    map.apple = true;
+    map.channels.fill ( { 0, map.capacityMax, 1, 0, 0 } );
+    return true;
+}
+
 struct Span
 {
     qint64 start, length;
+    bool   verifyAppleBoundary = false;
 };
 QList<Span> mpEntries ( const Headers& primary )
 {
@@ -105,8 +257,13 @@ QList<Span> mpEntries ( const Headers& primary )
         for ( auto entry = start + 16; entry < start + length; entry += 16 )
         {
             const qint64 offset = primary.tiffStart + u32 ( entry + 8 );
-            if ( offset >= firstSize && offset > primary.tiffStart + b.size () )
-                spans.append ( { offset, u32 ( entry + 4 ) } );
+            // Public Apple test files can retain a stale first-image length.
+            // Use the actual MP offset only after a complete primary SOS and
+            // verify the adjacent EOI/SOI boundary and Apple role below.
+            const bool overlap = offset < firstSize;
+            if ( offset > primary.tiffStart + b.size ()
+                 && ( !overlap || ( primary.scanStart && offset >= primary.scanStart + 2 ) ) )
+                spans.append ( { offset, u32 ( entry + 4 ), overlap } );
         }
         break;
     }
@@ -365,7 +522,11 @@ GainMap readGainMap (
         if ( stopped () )
             return {};
         if ( span.length < 4 || span.length > ( 64LL << 20 ) || span.start < 2
-             || span.start + span.length > device.size () || !device.seek ( span.start ) )
+             || span.start + span.length > device.size () )
+            continue;
+        if ( span.verifyAppleBoundary && ( !device.seek ( span.start - 2 ) || device.read ( 2 ) != "\xff\xd9" ) )
+            continue;
+        if ( !device.seek ( span.start ) )
             continue;
         const auto prefix    = device.peek ( qMin<qint64> ( span.length, 512 * 1024 ) );
         const auto secondary = headers ( prefix );
@@ -375,9 +536,14 @@ GainMap readGainMap (
             if ( !fromIso ( secondary.iso, map ) )
                 continue;
         }
-        else if ( secondary.xmp.isEmpty () || !fromXmp ( parseXmp ( secondary.xmp ).values, map ) )
+        else if ( !secondary.xmp.isEmpty () )
+        {
+            if ( !fromXmp ( parseXmp ( secondary.xmp ).values, map ) )
+                continue;
+        }
+        else if ( secondary.apple.isEmpty () || !fromApple ( secondary.apple, primary.exif, map ) )
             continue;
-        if ( !validMetadata ( map ) )
+        if ( ( span.verifyAppleBoundary && !map.apple ) || !validMetadata ( map ) )
             continue;
         auto bytes = device.read ( span.length );
         if ( bytes.size () != span.length || !bytes.endsWith ( "\xff\xd9" ) || stopped () )
@@ -401,6 +567,15 @@ GainMap readGainMap (
             samples = samples.transformed ( orientation );
         if ( samples.isNull () || stopped () )
             return {};
+        if ( map.apple )
+        {
+            // Permit one pixel of rounding when the primary has odd dimensions.
+            const auto delta =
+                qint64 ( samples.width () ) * base.height () - qint64 ( samples.height () ) * base.width ();
+            if ( samples.format () != QImage::Format_Grayscale8 || samples.width () > base.width ()
+                 || samples.height () > base.height () || qAbs ( delta ) > qMax ( base.width (), base.height () ) )
+                continue;
+        }
         map.samples = std::move ( samples );
         map.base    = base;
         return map;
@@ -410,7 +585,11 @@ GainMap readGainMap (
 QString GainMap::description () const
 {
     return QString ( "%1 · %2 × %3 · %4" )
-        .arg ( iso ? "ISO 21496-1" : "XMP" )
+        .arg (
+            iso     ? "ISO 21496-1"
+            : apple ? "Apple HDRGainMap"
+                    : "XMP"
+        )
         .arg ( samples.width () )
         .arg ( samples.height () )
         .arg ( samples.format () == QImage::Format_Grayscale8 ? "单通道" : "RGB" );

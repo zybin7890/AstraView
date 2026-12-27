@@ -945,7 +945,7 @@ static Photo loadPhoto (
     if ( out.gain.valid () )
     {
         out.gain.sdr = out.image;
-        out.meta.emplaceBack ( "HDR 输入", "Ultra HDR JPEG · " + out.gain.description () );
+        out.meta.emplaceBack ( "HDR 输入", out.gain.title () + " · " + out.gain.description () );
     }
 #endif
     return out;

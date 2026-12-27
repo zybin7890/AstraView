@@ -262,6 +262,14 @@ Matrix linearMatrix ( const QColorSpace& src, const QColorSpace& dst )
     const auto b = t.map ( QRgbaFloat32{ 0, 0, 1, 1 } );
     return { { { r.r, g.r, b.r }, { r.g, g.g, b.g }, { r.b, g.b, b.b } } };
 }
+// Apple's auxiliary JPEG is Rec.709 encoded. Resize the codes first,
+// then invert the transfer function and interpolate a *linear* gain.
+float appleMultiplier ( float code, float range )
+{
+    const float x    = code / 255.f;
+    const float gain = x < .081f ? x / 4.5f : std::pow ( ( x + .099f ) / 1.099f, 1.f / .45f );
+    return 1.f + range * gain;
+}
 float multiplier ( float code, const GainMap::Channel& c, float weight )
 {
     const float sample   = code * ( 1.f / 255.f );
@@ -327,7 +335,9 @@ QImage compose (
     const auto exposure = std::exp2 ( .1f * float ( std::clamp ( options.exposureTenths, -30, 30 ) ) );
     const auto scale =
         whiteNits * exposure / ( native ? 80.f : float ( std::clamp ( options.referenceWhite, 80, 400 ) ) );
-    const auto* encoder = native ? nullptr : &tables ();
+    // For an Apple map the available display stops limit the linear headroom.
+    const float appleRange = gain.apple ? std::exp2 ( gain.capacityMax * weight ) - 1.f : 0.f;
+    const auto* encoder    = native ? nullptr : &tables ();
     QImage      result ( base.size (), native ? QImage::Format_RGBA16FPx4 : QImage::Format_RGBA64 );
     if ( result.isNull () )
         return {};
@@ -368,7 +378,8 @@ QImage compose (
             auto       v    = toWorking.transform (
                 { table[ qRed ( code ) ].r, table[ qGreen ( code ) ].g, table[ qBlue ( code ) ].b }
             );
-            const float red   = multiplier ( sample ( 0 ), params[ 0 ], weight );
+            const float red   = gain.apple ? appleMultiplier ( sample ( 0 ), appleRange )
+                                           : multiplier ( sample ( 0 ), params[ 0 ], weight );
             auto        apply = [ & ] ( float value, int i )
             {
                 const auto& p      = params[ i ];

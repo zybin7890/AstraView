@@ -18,7 +18,7 @@
 | 看拍摄信息 | Tab 打开图像信息，Ctrl+Shift+C 复制 |
 | 看生成提示词和参数 | Alt+P 查看，双击参数可复制数值，支持切换 ComfyUI 采样器 |
 | 看动画 | P 暂停或继续，逗号和句号前后逐帧查看 |
-| 看 HDR 照片 | Alt+H 对比 Ultra HDR JPEG 的底图和合成图。Windows 还支持 PQ 和 HLG AVIF |
+| 看 HDR 照片 | Alt+H 对比 Ultra HDR JPEG 和 Apple HDR JPEG 的底图与合成图。Windows 还支持 PQ 和 HLG AVIF |
 
 压缩包内的图片通过内存读取。可以打开 PSD、PSB 保存的合成图和 CLIP 内嵌的画布预览。动画按帧播放，转换为静态图片时采用首帧。
 
@@ -32,9 +32,9 @@ Windows 和 Debian 版都可以直接翻看相机 RAW，包括压缩包内的照
 
 在 F5 的图像处理页可选择跟随显示器的 ICC 配置。Windows 版内置 HEIC 静态照片解码器。两端用 LibRaw 读取相机 RAW，采用相机白平衡，支持关闭自动旋转。遇到未识别的格式，Windows 尝试本机 WIC，Debian 尝试 Qt 图像插件和 KImageFormats。部分 RAR、CBR 需要另装 7zip-rar。主窗口使用 SDR 显示。
 
-## 查看 Ultra HDR JPEG
+## 查看带增益图的 JPEG
 
-按 Alt+H 打开预览，切换「合成增益图」看高光和暗部的变化。可调整曝光和参考白，应用后另存为 SDR 图片。平时浏览、缩略图和批量转换使用原始底图。支持 SDR 底图搭配 ISO 21496-1 或 Adobe XMP 增益图，暂不处理 Apple 专有增益图和 HDR 底图。
+按 Alt+H 打开预览，切换「合成增益图」看高光和暗部的变化。可调整曝光和参考白，应用后另存为 SDR 图片。平时浏览、缩略图和批量转换使用原始底图。支持 SDR 底图搭配 ISO 21496-1、Adobe XMP 或 Apple HDR 增益图。Apple JPEG 需要带有明确标识的单通道辅助图和可验证的亮度范围。暂不处理 HDR 底图。
 
 ![在 SDR 预览中调节曝光与参考白](docs/gainmap.png)
 

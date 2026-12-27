@@ -344,9 +344,7 @@ public:
         fields->setContentsMargins ( 0, 0, 0, 0 );
         fields->setSpacing ( 12 );
         root->addWidget ( side );
-        fields->addWidget (
-            label ( gain.valid () ? "Ultra HDR JPEG" : "HDR 图像", "font-size:18px;font-weight:600;" )
-        );
+        fields->addWidget ( label ( gain.valid () ? gain.title () : "HDR 图像", "font-size:18px;font-weight:600;" ) );
         if ( gain.valid () )
         {
             auto details = label ( gain.description (), "color:#b9c6d2;font-size:13px;" );
