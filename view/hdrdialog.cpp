@@ -107,6 +107,7 @@ class Editor final : public QDialog
     GainMap      gain;
     Mapping      applied;
     Preview*     preview;
+    QVBoxLayout* fields = nullptr;
     QLabel *     output, *screenInfo, *message, *exposureValue, *whiteValue;
     Switch *     native = nullptr, *useGain = nullptr;
     QSlider *    exposure, *white;
@@ -115,6 +116,19 @@ class Editor final : public QDialog
     Display      monitor;
     Cancel       pending;
     bool         saving = false;
+
+    void resizeEvent ( QResizeEvent* event ) override
+    {
+        // Reserve space for the three monitor readings when the desktop
+        // has little logical height, including after a display change.
+        if ( fields )
+        {
+            const auto gap = height () < 550 ? 8 : 12;
+            if ( fields->spacing () != gap )
+                fields->setSpacing ( gap );
+        }
+        QDialog::resizeEvent ( event );
+    }
 
     bool processing () const
     {
@@ -340,7 +354,7 @@ public:
 
         auto side = new QWidget;
         side->setFixedWidth ( 280 );
-        auto fields = new QVBoxLayout ( side );
+        fields = new QVBoxLayout ( side );
         fields->setContentsMargins ( 0, 0, 0, 0 );
         fields->setSpacing ( 12 );
         root->addWidget ( side );
@@ -387,6 +401,7 @@ public:
         nativeRow->addWidget ( native );
         fields->addLayout ( nativeRow );
         screenInfo = label ( "", "color:#b5bdc8;font-size:13px;" );
+        screenInfo->setObjectName ( "hdrDisplayInfo" );
         screenInfo->setWordWrap ( true );
         fields->addWidget ( screenInfo );
         fields->addWidget ( divider ( true ) );

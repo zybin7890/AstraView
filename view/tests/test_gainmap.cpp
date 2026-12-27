@@ -642,6 +642,34 @@ private slots:
                     ok = gain->isChecked () && info->text ().contains ( "192 × 108" )
                       && info->text ().contains ( apple ? "Apple HDRGainMap" : "XMP" )
                       && exposure->value () == ( pass ? 6 : 0 );
+#ifdef Q_OS_WIN
+                    if ( pass == 1 )
+                    {
+                        auto display = dialog->findChild<QLabel*> ( "hdrDisplayInfo" );
+                        driver.stop ();
+                        // Cross the compact breakpoint before requesting the
+                        // minimum size, as when dragging the bottom edge.
+                        if ( dialog->height () > 540 )
+                            dialog->resize ( 680, 540 );
+                        ok &= QTest::qWaitFor (
+                            [ & ]
+                            {
+                                return dialog->minimumSizeHint ().height () <= 500;
+                            },
+                            800
+                        );
+                        dialog->resize ( 680, 500 );
+                        ok &= display
+                           && QTest::qWaitFor (
+                               [ & ]
+                               {
+                                   return dialog->height () == 500
+                                       && display->height () >= display->heightForWidth ( display->width () );
+                               },
+                               800
+                           );
+                    }
+#endif
                     if ( !pass )
                     {
                         const auto shots = qEnvironmentVariable ( "ASTRA_VIEW_SHOTS" );
