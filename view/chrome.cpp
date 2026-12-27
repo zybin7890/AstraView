@@ -444,7 +444,20 @@ void Window::prepareChrome ()
     cmd ( Glyph::Fit, "fitButton", "适合窗口 (9)", "mode0" );
     cmd ( Glyph::RotateL, "rotateLeftButton", "逆时针旋转 (Alt+Left)", "rotateL" );
     cmd ( Glyph::Rotate, "rotateRightButton", "顺时针旋转 (Alt+Right)", "rotateR" );
-    cmd ( Glyph::Info, "infoButton", "图片 / EXIF 信息 (Tab)", "exif" );
+    auto info    = cmd ( Glyph::Info, "infoButton", "图片 / EXIF 信息", "exif" );
+    auto details = actions[ "exif" ];
+    for ( auto button : { info, exif->findChild<QToolButton*> ( "exifClose" ) } )
+    {
+        auto updateHint = [ button, details, label = button->toolTip () ]
+        {
+            const auto key = details->shortcut ().toString ( QKeySequence::NativeText );
+            const auto tip = key.isEmpty () ? label : label + " (" + key + ")";
+            button->setToolTip ( tip );
+            button->setAccessibleName ( tip );
+        };
+        connect ( details, &QAction::changed, button, updateHint );
+        updateHint ();
+    }
     pinBottom = cmd ( Glyph::Pin, "lockControls", "锁定控制栏 (~)", "pinBottom" );
     pinBottom->setIconSize ( QSize ( 15, 15 ) );
     pinBottom->setCheckable ( true );

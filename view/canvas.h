@@ -118,7 +118,6 @@ signals:
     void openMenu ( QPoint global );
     void cropReady ( bool ready );
     void selectArea ();
-    void showDetails ();
 
 protected:
     void paintEvent ( QPaintEvent* ) override;

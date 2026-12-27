@@ -152,7 +152,6 @@ Window::Window ( const QString& config, QWidget* parent )
     connect ( canvas, &Canvas::requestMode, this, &Window::mode );
     connect ( canvas, &Canvas::openMenu, this, &Window::popup );
     connect ( canvas, &Canvas::scaleChanged, this, &Window::updateTitle );
-    connect ( canvas, &Canvas::showDetails, this, &Window::toggleInfo );
     connect ( strip, &Filmstrip::jump, this, &Window::navigate );
     connect ( strip, &Filmstrip::grid, this, &Window::selectPage );
     connect (

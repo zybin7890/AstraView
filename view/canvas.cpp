@@ -886,11 +886,6 @@ bool Canvas::event ( QEvent* e )
             return true;
         }
     }
-    if ( e->type () == QEvent::KeyPress && static_cast<QKeyEvent*> ( e )->key () == Qt::Key_Tab )
-    {
-        emit showDetails ();
-        return true;
-    }
     return QWidget::event ( e );
 }
 } // namespace view

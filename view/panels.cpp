@@ -44,7 +44,7 @@ InfoOverlay::InfoOverlay ( QWidget* parent )
         );
         return b;
     };
-    connect ( add ( Glyph::Close, "exifClose", "关闭 (Tab)", 0 ), &QToolButton::clicked, this, &InfoOverlay::dismiss );
+    connect ( add ( Glyph::Close, "exifClose", "关闭", 0 ), &QToolButton::clicked, this, &InfoOverlay::dismiss );
     connect (
         add ( Glyph::Copy, "exifCopy", "复制图片 / EXIF 信息 (Ctrl+Shift+C)", 43 ),
         &QToolButton::clicked,

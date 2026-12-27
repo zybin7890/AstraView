@@ -333,6 +333,13 @@ void setupTable ( QTableWidget* table, QStringList headings )
         "QHeaderView::section{background:#333;color:#eee;border:0;padding:5px;}"
     );
 }
+void applyShortcuts ( QAction* action, const QString& value )
+{
+    // listFromString("") can produce one empty shortcut in the F1 guide.
+    action->setShortcuts (
+        value.isEmpty () ? QList<QKeySequence>{} : QKeySequence::listFromString ( value, QKeySequence::PortableText )
+    );
+}
 QStringList formatsText ()
 {
     auto formats = imageExtensions ();
@@ -420,9 +427,7 @@ void Window::loadShortcuts ()
         a->setProperty ( "initialKeys", QKeySequence::listToString ( a->shortcuts (), QKeySequence::PortableText ) );
         auto key = "keys/" + it.key ();
         if ( settings.contains ( key ) )
-            a->setShortcuts (
-                QKeySequence::listFromString ( settings.value ( key ).toString (), QKeySequence::PortableText )
-            );
+            applyShortcuts ( a, settings.value ( key ).toString () );
     }
     navMenu->menuAction ()->setVisible ( prefs.menuNav );
     editMenu->menuAction ()->setVisible ( prefs.menuEdit );
@@ -918,11 +923,7 @@ void Window::options ()
             settings.remove ( "keys/" + it.key () );
         else
             settings.setValue ( "keys/" + it.key (), it.value () );
-        // listFromString("") can produce one empty shortcut in the F1 guide.
-        a->setShortcuts (
-            it.value ().isEmpty () ? QList<QKeySequence>{}
-                                   : QKeySequence::listFromString ( it.value (), QKeySequence::PortableText )
-        );
+        applyShortcuts ( a, it.value () );
     }
     auto old = prefs;
     prefs    = draft;

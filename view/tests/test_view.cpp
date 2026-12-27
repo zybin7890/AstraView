@@ -1396,6 +1396,74 @@ private slots:
         QVERIFY ( !saved.value ( "previewUpdates", true ).toBool () );
         reopened.close ();
     }
+    void exifShortcut_data ()
+    {
+        QTest::addColumn<QString> ( "binding" );
+        QTest::newRow ( "default" ) << QString ( "Tab" );
+        QTest::newRow ( "remapped" ) << QString ( "Ctrl+Shift+F8" );
+        QTest::newRow ( "removed" ) << QString ();
+    }
+    void exifShortcut ()
+    {
+        QFETCH ( QString, binding );
+        const QString tag    = QString ( "exif-" ) + QTest::currentDataTag ();
+        const auto    config = dir.filePath ( tag + ".ini" );
+        if ( binding != "Tab" )
+            QSettings ( config, QSettings::IniFormat ).setValue ( "keys/exif", binding );
+        Window w ( config );
+        w.resize ( 780, 600 );
+        w.show ();
+        w.open ( { first } );
+        QTRY_VERIFY ( w.loaded () );
+        w.activateWindow ();
+        auto c = w.surface ();
+        c->setFocus ();
+        QTRY_VERIFY ( c->hasFocus () );
+        auto action = w.actions.value ( "exif" );
+        QVERIFY ( action && w.fileMenu->actions ().contains ( action ) );
+        QCOMPARE ( action->shortcut (), QKeySequence::fromString ( binding ) );
+        QSignalSpy toggles ( action, &QAction::triggered );
+        QTest::keyClick ( c, Qt::Key_Tab );
+        snapshot ( &w, tag + "-tab" );
+        QCOMPARE ( w.exif->isVisible (), binding == "Tab" );
+        QCOMPARE ( toggles.count (), binding == "Tab" ? 1 : 0 );
+        if ( binding == "Tab" )
+            QTest::keyClick ( c, Qt::Key_Tab );
+        c->setFocus ();
+        QTest::keyClick ( c, Qt::Key_Tab, Qt::ControlModifier );
+        QVERIFY ( !w.exif->isVisible () );
+
+        if ( !binding.isEmpty () )
+        {
+            c->setFocus ();
+            QTest::keySequence ( c, action->shortcut () );
+            QVERIFY ( w.exif->isVisible () );
+            QTest::keySequence ( c, action->shortcut () );
+            QVERIFY ( !w.exif->isVisible () );
+        }
+        else
+            QVERIFY ( action->shortcuts ().isEmpty () );
+
+        w.fileMenu->popup ( w.mapToGlobal ( QPoint ( 0, 56 ) ) );
+        QTRY_VERIFY ( w.fileMenu->isVisible () );
+        snapshot ( w.fileMenu, tag + "-menu" );
+        QTest::mouseClick (
+            w.fileMenu,
+            Qt::LeftButton,
+            Qt::NoModifier,
+            w.fileMenu->actionGeometry ( action ).center ()
+        );
+        QVERIFY ( w.exif->isVisible () );
+        const auto key    = action->shortcut ().toString ( QKeySequence::NativeText );
+        const auto suffix = key.isEmpty () ? QString () : " (" + key + ")";
+        auto       info   = w.findChild<QToolButton*> ( "infoButton" );
+        auto       close  = w.findChild<QToolButton*> ( "exifClose" );
+        QVERIFY ( info && close );
+        QCOMPARE ( info->toolTip (), "图片 / EXIF 信息" + suffix );
+        QCOMPARE ( close->toolTip (), "关闭" + suffix );
+        QTest::mouseClick ( close, Qt::LeftButton );
+        QVERIFY ( !w.exif->isVisible () );
+    }
     void pictureMenuShortcuts ()
     {
         Window w ( dir.filePath ( "picture-menu.ini" ) );
