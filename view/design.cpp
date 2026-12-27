@@ -4,15 +4,18 @@
 #include <QAbstractItemView>
 #include <QApplication>
 #include <QDialog>
+#include <QDialogButtonBox>
 #include <QFileInfo>
 #include <QInputDialog>
 #include <QLabel>
+#include <QLayout>
 #include <QLibraryInfo>
 #include <QLineEdit>
 #include <QMenu>
 #include <QPainter>
 #include <QPainterPath>
 #include <QProxyStyle>
+#include <QPushButton>
 #include <QScreen>
 #include <QStyleFactory>
 #include <QStyleOption>
@@ -36,6 +39,25 @@ public:
     ViewStyle ()
         : QProxyStyle ( QStyleFactory::create ( "Fusion" ) )
     {
+    }
+    QIcon standardIcon ( StandardPixmap id, const QStyleOption* option, const QWidget* widget ) const override
+    {
+        // Some desktop themes request stock button icons even for QMessageBox.
+        switch ( id )
+        {
+        case SP_DialogOkButton:
+        case SP_DialogApplyButton:
+        case SP_DialogYesButton:
+        case SP_DialogYesToAllButton:
+            return icon ( Glyph::Check );
+        case SP_DialogCancelButton:
+        case SP_DialogCloseButton:
+        case SP_DialogNoButton:
+        case SP_DialogNoToAllButton:
+            return icon ( Glyph::Close );
+        default:
+            return QProxyStyle::standardIcon ( id, option, widget );
+        }
     }
     int styleHint (
         StyleHint           hint,
@@ -707,6 +729,48 @@ void Stepper::paintEvent ( QPaintEvent* event )
     paintArrow ( p, QPointF ( width () - 10, height () * .32 ), true, isEnabled () && value () < maximum () );
     paintArrow ( p, QPointF ( width () - 10, height () * .68 ), false, isEnabled () && value () > minimum () );
 }
+bool runInput ( QInputDialog& prompt, const QString& cancelText )
+{
+    // Setting both captions creates Qt's button box. Keep Qt's native order,
+    // validation, focus handling and Enter/Escape semantics.
+    prompt.setOkButtonText ( "确定" );
+    prompt.setCancelButtonText ( cancelText );
+    auto box    = prompt.findChild<QDialogButtonBox*> ();
+    auto ok     = box ? box->button ( QDialogButtonBox::Ok ) : nullptr;
+    auto cancel = box ? box->button ( QDialogButtonBox::Cancel ) : nullptr;
+    if ( ok && cancel )
+    {
+        prompt.layout ()->setContentsMargins ( 18, 16, 18, 16 );
+        prompt.layout ()->setSpacing ( 10 );
+        const int fieldWidth = qBound ( 220, prompt.screen ()->availableGeometry ().width () - 60, 336 );
+        if ( auto editor = prompt.findChild<QAbstractSpinBox*> () )
+            editor->setMinimumWidth ( fieldWidth );
+        else if ( auto text = prompt.findChild<QLineEdit*> () )
+            text->setMinimumWidth ( fieldWidth );
+        ok->setObjectName ( "inputConfirm" );
+        prompt.setStyleSheet ( R"(
+            QPushButton { min-height:20px; padding:5px 14px; }
+            QPushButton#inputConfirm:enabled { background:#8bcbff; color:#10283b; border-color:#8bcbff; }
+            QPushButton#inputConfirm:enabled:hover { background:#a0d5ff; }
+            QPushButton#inputConfirm:enabled:pressed { background:#72b6ee; }
+            QPushButton#inputConfirm:focus { border-color:#e2f2ff; }
+            QInputDialog > QLineEdit { min-height:20px; }
+            QDoubleSpinBox { background:#121518; border:1px solid #383f48; border-radius:6px; padding:5px 7px; min-height:20px; }
+            QDoubleSpinBox:focus { border-color:#68b6f4; }
+            QDoubleSpinBox::up-button, QDoubleSpinBox::down-button { width:17px; border:none; background:transparent; }
+            QDoubleSpinBox::up-button:hover, QDoubleSpinBox::down-button:hover { background:#4b4b4b; }
+            QSpinBox::up-arrow, QSpinBox::down-arrow { width:10px; height:8px; }
+        )" );
+        ok->setIcon ( icon ( Glyph::Check, QColor ( "#10283b" ) ) );
+        cancel->setIcon ( icon ( Glyph::Close, QColor ( "#eef2f4" ) ) );
+        for ( auto button : { ok, cancel } )
+            button->setIconSize ( QSize ( 18, 18 ) );
+        const int width = qMax ( 96, qMax ( ok->sizeHint ().width (), cancel->sizeHint ().width () ) );
+        ok->setFixedWidth ( width );
+        cancel->setFixedWidth ( width );
+    }
+    return prompt.exec () == QDialog::Accepted;
+}
 Secret passwordPrompt ( QWidget* parent, const QString& archive, bool retry )
 {
     QInputDialog prompt ( parent );
@@ -721,9 +785,7 @@ Secret passwordPrompt ( QWidget* parent, const QString& archive, bool retry )
         label->setTextFormat ( Qt::PlainText );
     prompt.setTextEchoMode ( QLineEdit::Password );
     prompt.setInputMethodHints ( Qt::ImhHiddenText | Qt::ImhSensitiveData | Qt::ImhNoPredictiveText );
-    prompt.setOkButtonText ( "确定" );
-    prompt.setCancelButtonText ( "跳过" );
-    if ( prompt.exec () != QDialog::Accepted )
+    if ( !runInput ( prompt, "跳过" ) )
         return {};
     auto value = prompt.textValue ();
     prompt.setTextValue ( {} );

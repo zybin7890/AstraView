@@ -12,7 +12,6 @@
 #include <QFileDialog>
 #include <QImageWriter>
 #include <QInputDialog>
-#include <QLineEdit>
 #include <QMenu>
 #include <QMessageBox>
 #include <QMovie>
@@ -1091,11 +1090,14 @@ void Window::prepareActions ()
         {},
         [ this ]
         {
-            bool ok = false;
-            int  seconds =
-                QInputDialog::getInt ( this, "幻灯片放映", "每张图片显示的秒数", prefs.slideSeconds, 1, 3600, 1, &ok );
-            if ( ok )
-                slide ( seconds );
+            QInputDialog prompt ( this );
+            prompt.setWindowTitle ( "幻灯片放映" );
+            prompt.setInputMode ( QInputDialog::IntInput );
+            prompt.setLabelText ( "每张图片显示的秒数" );
+            prompt.setIntRange ( 1, 3600 );
+            prompt.setIntValue ( prefs.slideSeconds );
+            if ( runInput ( prompt ) )
+                slide ( prompt.intValue () );
         }
     );
     slideMenu->addSeparator ();
@@ -1240,10 +1242,15 @@ void Window::showZoom ()
 {
     if ( !loaded () )
         return;
-    bool ok    = false;
-    auto value = QInputDialog::getDouble ( this, "缩放", "缩放比例 (%)", canvas->zoom () * 100, .01, 6400, 2, &ok );
-    if ( ok )
-        canvas->actual ( value * .01 );
+    QInputDialog prompt ( this );
+    prompt.setWindowTitle ( "缩放" );
+    prompt.setInputMode ( QInputDialog::DoubleInput );
+    prompt.setLabelText ( "缩放比例 (%)" );
+    prompt.setDoubleDecimals ( 2 );
+    prompt.setDoubleRange ( .01, 6400 );
+    prompt.setDoubleValue ( canvas->zoom () * 100 );
+    if ( runInput ( prompt ) )
+        canvas->actual ( prompt.doubleValue () * .01 );
 }
 void Window::pickZoom ( int value )
 {
@@ -1418,10 +1425,15 @@ void Window::rename ()
 {
     if ( current < 0 || entries[ current ].clipboard () || entries[ current ].inArchive () )
         return;
-    auto before = entries[ current ];
-    bool ok     = false;
-    auto name = QInputDialog::getText ( this, "重命名", "文件名", QLineEdit::Normal, before.label (), &ok ).trimmed ();
-    if ( !ok || name == before.label () )
+    auto         before = entries[ current ];
+    QInputDialog prompt ( this );
+    prompt.setWindowTitle ( "重命名" );
+    prompt.setLabelText ( "文件名" );
+    prompt.setTextValue ( before.label () );
+    if ( !runInput ( prompt ) )
+        return;
+    const auto name = prompt.textValue ().trimmed ();
+    if ( name == before.label () )
         return;
     if ( name.isEmpty () || validatedStem ( name ) != name || !supported ( name ) )
     {

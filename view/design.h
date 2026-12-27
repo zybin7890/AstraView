@@ -9,6 +9,7 @@
 #include <QToolButton>
 #include <QWidget>
 
+class QInputDialog;
 class QLabel;
 class QPainter;
 class QVariantAnimation;
@@ -83,6 +84,7 @@ QLabel*      label ( const QString& text, const QString& style = {} );
 QWidget*     divider ( bool horizontal = false );
 void         styleApp ();
 void         darkTitleBar ( QWidget* );
+bool         runInput ( QInputDialog&, const QString& cancelText = "取消" );
 Secret       passwordPrompt ( QWidget*, const QString& archive, bool retry );
 class Switch final : public QCheckBox
 {

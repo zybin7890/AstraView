@@ -12,6 +12,7 @@
 #include <QComboBox>
 #include <QDataStream>
 #include <QDialog>
+#include <QDialogButtonBox>
 #include <QDropEvent>
 #include <QFile>
 #include <QImageReader>
@@ -29,6 +30,7 @@
 #include <QPushButton>
 #include <QRadioButton>
 #include <QRandomGenerator>
+#include <QScopeGuard>
 #include <QScreen>
 #include <QScrollArea>
 #include <QSignalBlocker>
@@ -416,6 +418,90 @@ private slots:
             QVERIFY ( !bytes.contains ( password.toUtf8 () ) );
             QVERIFY ( !bytes.contains ( QFileInfo ( first ).fileName ().toUtf8 () ) );
         }
+    }
+    void inputDialogButtons ()
+    {
+        Window w ( dir.filePath ( "inputs.ini" ) );
+        w.show ();
+        w.open ( { first } );
+        QTRY_VERIFY ( w.loaded () );
+        int    answered = 0;
+        QTimer reply;
+        connect (
+            &reply,
+            &QTimer::timeout,
+            &w,
+            [ & ]
+            {
+                auto prompt = w.findChild<QInputDialog*> ();
+                if ( !prompt || !prompt->isVisible () )
+                    return;
+                reply.stop ();
+                // An assertion in the nested event loop should still close the dialog.
+                const auto close = qScopeGuard (
+                    [ prompt ]
+                    {
+                        if ( prompt->isVisible () )
+                            prompt->reject ();
+                    }
+                );
+                auto box = prompt->findChild<QDialogButtonBox*> ();
+                QVERIFY ( box );
+                auto ok     = box->button ( QDialogButtonBox::Ok );
+                auto cancel = box->button ( QDialogButtonBox::Cancel );
+                QVERIFY ( ok && cancel && ok->isVisible () && cancel->isVisible () );
+                const bool password = prompt->objectName () == "archivePassword";
+                QCOMPARE ( ok->text (), "确定" );
+                QCOMPARE ( cancel->text (), password ? "跳过" : "取消" );
+                QCOMPARE ( ok->size (), cancel->size () );
+                QVERIFY ( ok->height () >= 32 );
+                // Catch style changes that replace our glyphs with stock arrows.
+                const auto image = [] ( const QIcon& icon )
+                {
+                    return icon.pixmap ( 18, 18 ).toImage ();
+                };
+                QCOMPARE ( image ( ok->icon () ), image ( icon ( Glyph::Check, QColor ( "#10283b" ) ) ) );
+                QCOMPARE ( image ( cancel->icon () ), image ( icon ( Glyph::Close, QColor ( "#eef2f4" ) ) ) );
+                if ( prompt->inputMode () == QInputDialog::DoubleInput )
+                {
+                    prompt->setDoubleValue ( 123.45 );
+                    snapshot ( prompt, "input-zoom" );
+                }
+                else if ( prompt->inputMode () == QInputDialog::IntInput )
+                {
+                    prompt->setIntValue ( 42 );
+                    snapshot ( prompt, "input-slide" );
+                }
+                else if ( password )
+                {
+                    QCOMPARE ( prompt->textEchoMode (), QLineEdit::Password );
+                    snapshot ( prompt, "input-password" );
+                }
+                else
+                {
+                    QCOMPARE ( prompt->textValue (), QFileInfo ( first ).fileName () );
+                    snapshot ( prompt, "input-rename" );
+                    prompt->setTextValue ( "已取消.png" );
+                }
+                ++answered;
+                QTest::mouseClick ( prompt->inputMode () == QInputDialog::TextInput ? cancel : ok, Qt::LeftButton );
+            }
+        );
+        reply.start ( 30 );
+        w.rename ();
+        QVERIFY ( QFileInfo::exists ( first ) );
+        reply.start ( 30 );
+        w.showZoom ();
+        QTRY_VERIFY ( qAbs ( w.surface ()->zoom () - 1.2345 ) < .001 );
+        reply.start ( 30 );
+        auto timer = w.actions.value ( "timer" );
+        QVERIFY ( timer && timer->isEnabled () );
+        timer->trigger ();
+        QCOMPARE ( w.slideTimer.interval (), 42000 );
+        w.slide ( 0 );
+        reply.start ( 30 );
+        QVERIFY ( !passwordPrompt ( &w, "图集.cbz", false ) );
+        QCOMPARE ( answered, 4 );
     }
     void liveControls ()
     {
