@@ -24,7 +24,6 @@
 #include <QScrollArea>
 #include <QShortcut>
 #include <QSlider>
-#include <QStandardPaths>
 #include <QStyleOptionMenuItem>
 #include <QVBoxLayout>
 #include <QWidgetAction>
@@ -585,7 +584,7 @@ void Window::wallpaper ()
          )
          != QMessageBox::Yes )
         return;
-    auto base = QStandardPaths::writableLocation ( QStandardPaths::AppLocalDataLocation );
+    const auto& base = appStorage ().localData;
     if ( !QDir ().mkpath ( base ) )
     {
         notice ( "无法创建壁纸目录" );

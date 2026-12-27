@@ -137,6 +137,43 @@ private slots:
         fixture ( second, QColor ( "#5b55c9" ) );
         archive = dir.filePath ( "封面 [夜].cbz" );
     }
+#ifdef Q_OS_WIN
+    void portableStorage ()
+    {
+        const auto root = dir.filePath ( "便携 应用" );
+        QVERIFY ( QDir ().mkpath ( root ) );
+        const Storage normal ( root );
+        QVERIFY ( !normal.portable );
+        QFile marker ( root + "/portable.flag" );
+        QVERIFY ( marker.open ( QIODevice::WriteOnly ) );
+        marker.close ();
+        const Storage portable ( root );
+        QVERIFY ( portable.portable );
+        QCOMPARE ( portable.config, root + "/Data/view.ini" );
+        QCOMPARE ( portable.localData, root + "/Data" );
+        QVERIFY ( portable.instance != normal.instance );
+
+        // A blocked Data directory must not cause a fallback to the installed profile.
+        QFile blocked ( portable.localData );
+        QVERIFY ( blocked.open ( QIODevice::WriteOnly ) );
+        blocked.close ();
+        QVERIFY ( !portable.prepare () );
+        QVERIFY ( blocked.remove () );
+        QVERIFY ( portable.prepare () );
+        {
+            Window w ( portable.config );
+            w.prefs.singleInstance = true;
+            w.addRecent ( fromPath ( first ) );
+            w.saveSettings ();
+            QCOMPARE ( w.settings.status (), QSettings::NoError );
+        }
+        QVERIFY ( QFileInfo ( portable.config ).isFile () );
+        Window reopened ( portable.config );
+        QVERIFY ( reopened.prefs.singleInstance );
+        QCOMPARE ( reopened.recent.size (), 1 );
+        QVERIFY ( reopened.recent.first ().contains ( QFileInfo ( first ).fileName () ) );
+    }
+#endif
     void collectionAndColor ()
     {
         auto c = scan ( { second } );

@@ -62,7 +62,7 @@ Windows 和 Debian 均可打开 JPEG XR（JXR、WDP、HDP）、DDS 和 BPG。DDS
 
 ## 安装
 
-Windows 11 x64 可选当前用户安装包或便携 ZIP。便携版请完整解压后再打开 `AstraView.exe`。发行包未做代码签名，可按同一版本的 `SHA256SUMS.txt` 核对文件。
+Windows 11 x64 可选当前用户安装包或便携 ZIP。便携版请完整解压到可写目录，再打开 `AstraView.exe`。程序旁的空文件 `portable.flag` 启用便携模式，设置、历史和手动设置壁纸时生成的副本保存在同级 `Data` 文件夹，与安装版分开。发行包未做代码签名，可按同一版本的 `SHA256SUMS.txt` 核对文件。
 
 Debian 13 amd64 下载 DEB 后，在下载目录运行以下命令。
 

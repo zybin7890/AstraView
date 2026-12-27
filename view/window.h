@@ -27,6 +27,15 @@ class Filmstrip;
 class Panel;
 class InfoOverlay;
 
+struct Storage
+{
+    explicit Storage ( const QString& applicationDir );
+    QString config, localData, instance;
+    bool    portable = false;
+    bool    prepare () const;
+};
+const Storage& appStorage ();
+
 struct Preferences
 {
     ViewPrefs   canvas;

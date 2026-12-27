@@ -35,6 +35,7 @@
 #include <QSlider>
 #include <QStandardPaths>
 #include <QtConcurrentRun>
+#include <QTemporaryFile>
 
 namespace view
 {
@@ -59,10 +60,6 @@ QStringList localPaths ( const QMimeData* data )
         if ( url.isLocalFile () )
             paths.append ( url.toLocalFile () );
     return paths;
-}
-QString configPath ()
-{
-    return QStandardPaths::writableLocation ( QStandardPaths::AppConfigLocation ) + "/view.ini";
 }
 QString encode ( const Entry& entry )
 {
@@ -91,9 +88,43 @@ bool managedMovie ( const QString& format )
 }
 } // namespace
 
+Storage::Storage ( const QString& applicationDir )
+{
+#ifdef Q_OS_WIN
+    const QFileInfo marker ( QDir ( applicationDir ), "portable.flag" );
+    portable = marker.isFile () && marker.size () == 0;
+    if ( portable )
+    {
+        localData = marker.absoluteDir ().filePath ( "Data" );
+        config    = localData + "/view.ini";
+        instance  = "AstraView-portable-" + QString::number ( qHash ( config.toCaseFolded (), 0 ), 16 );
+        return;
+    }
+#else
+    Q_UNUSED ( applicationDir )
+#endif
+    config    = QStandardPaths::writableLocation ( QStandardPaths::AppConfigLocation ) + "/view.ini";
+    localData = QStandardPaths::writableLocation ( QStandardPaths::AppLocalDataLocation );
+    instance  = "AstraView-" + QString::number ( qHash ( config, 0 ), 16 );
+}
+bool Storage::prepare () const
+{
+    if ( !portable )
+        return true;
+    // Atomic INI updates need a writable sibling, even if view.ini already exists.
+    QTemporaryFile probe ( localData + "/.view-XXXXXX" );
+    return QDir ().mkpath ( localData ) && probe.open () && QSettings ( config, QSettings::IniFormat ).isWritable ();
+}
+const Storage& appStorage ()
+{
+    // Keep one identity for the process, including later wallpaper exports.
+    static const Storage paths ( QCoreApplication::applicationDirPath () );
+    return paths;
+}
+
 Window::Window ( const QString& config, QWidget* parent )
     : QMainWindow ( parent )
-    , settings ( config.isEmpty () ? configPath () : config, QSettings::IniFormat )
+    , settings ( config.isEmpty () ? appStorage ().config : config, QSettings::IniFormat )
 {
     setObjectName ( "AstraView" );
     setWindowTitle ( "AstraView" );

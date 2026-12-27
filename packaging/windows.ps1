@@ -8,7 +8,8 @@ param(
     [string]$SevenZip="$env:ProgramFiles\7-Zip",
     [string]$Iscc='ISCC.exe',
     [string]$Version='1.13.1',
-    [switch]$StageOnly
+    [switch]$StageOnly,
+    [switch]$PortableOnly
 )
 $ErrorActionPreference = 'Stop'
 $root=Split-Path -Parent $PSScriptRoot
@@ -99,6 +100,9 @@ if ($kind -eq 'zip') {Copy-BundleFile "$root\zip\third_party\libzpaq\COPYING" 'l
 if ($kind -eq 'view') {
     Copy-Item -LiteralPath "$root\codecs\licenses" -Destination "$stage\licenses\AstraImageFormats" -Recurse
 }
+if ($StageOnly -and !$PortableOnly) {return}
+$marker=Join-Path $stage 'portable.flag'
+New-Item -ItemType File -Path $marker -ErrorAction Stop | Out-Null
 if ($StageOnly) {return}
 $archive=Join-Path $Destination "$App-$Version-win11-x64-portable.zip"
 Push-Location $Destination
@@ -106,5 +110,8 @@ try {
     & "$SevenZip\7z.exe" a -tzip -mx=7 -mtc=off -bd -bso0 $archive $App
     if ($LASTEXITCODE) { throw "ZIP packaging failed" }
 } finally { Pop-Location }
+if ($PortableOnly) {return}
+# The installed copy uses the user's normal profile.
+Remove-Item -LiteralPath $marker -ErrorAction Stop
 & $Iscc '/Qp' "/DApp=$App" "/DVersion=$Version" "/DPayload=$stage" "/DOutput=$Destination" "/DAppIcon=$root\art\$kind.ico" "$PSScriptRoot\windows.iss"
 if ($LASTEXITCODE) { throw "Inno Setup build failed" }

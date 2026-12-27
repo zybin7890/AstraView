@@ -13,7 +13,6 @@
 #include <QJsonDocument>
 #include <QLocalServer>
 #include <QLocalSocket>
-#include <QStandardPaths>
 #include <QTimer>
 #ifdef Q_OS_LINUX
 #include <cstdio>
@@ -96,9 +95,9 @@ int main ( int argc, char** argv )
     QApplication::setWindowIcon ( QIcon ( ":/astra/app.png" ) );
     QImageReader::setAllocationLimit ( 512 );
     view::styleApp ();
-    const auto   config  = QStandardPaths::writableLocation ( QStandardPaths::AppConfigLocation ) + "/view.ini";
-    const auto   single  = QSettings ( config, QSettings::IniFormat ).value ( "singleInstance", false ).toBool ();
-    const auto   address = "AstraView-" + QString::number ( qHash ( config, 0 ), 16 );
+    const auto& storage = view::appStorage ();
+    const auto  single = QSettings ( storage.config, QSettings::IniFormat ).value ( "singleInstance", false ).toBool ();
+    const auto& address = storage.instance;
     QLocalServer server;
     if ( single )
     {
@@ -122,7 +121,8 @@ int main ( int argc, char** argv )
 #endif
         server.listen ( address );
     }
-    view::Window window ( config );
+    const bool   writable = storage.prepare ();
+    view::Window window ( storage.config );
     QObject::connect (
         &server,
         &QLocalServer::newConnection,
@@ -159,7 +159,10 @@ int main ( int argc, char** argv )
         }
     );
     window.show ();
-    AstraUpdates::onLaunch ( &window, config );
+    if ( writable )
+        AstraUpdates::onLaunch ( &window, storage.config );
+    else
+        window.surface ()->notify ( "便携版 Data 无法写入，设置和历史可能无法保存", 8000 );
     if ( !files.isEmpty () )
         window.open ( files );
     return app.exec ();

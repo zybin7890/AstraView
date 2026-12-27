@@ -28,7 +28,7 @@ ctest --test-dir build --no-tests=error --output-on-failure
 ./packaging/windows.ps1 -Build build -Qt $env:QT_ROOT -Destination dist
 ```
 
-打包脚本在指定目录生成独立的程序子目录、便携 ZIP 和安装包。再次运行时请选择新的输出目录。只准备可运行目录时传入 `-StageOnly`。
+打包脚本在指定目录生成独立的程序子目录、便携 ZIP 和安装包。再次运行时请选择新的输出目录。只准备可运行目录时传入 `-StageOnly`。仅生成便携版可传入 `-PortableOnly`，无需 Inno Setup。两个选项都传入时保留已含 `portable.flag` 的便携目录，跳过压缩。
 
 ## Debian 13 amd64
 
