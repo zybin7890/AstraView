@@ -279,7 +279,11 @@ try
         return false;
     if ( original && !plane.floating )
         return false;
+#ifdef Q_OS_LINUX
+    if ( plane.jxl || plane.deflated )
+#else
     if ( plane.jxl )
+#endif
     {
         raw.reset ();
         metadata.clear ();

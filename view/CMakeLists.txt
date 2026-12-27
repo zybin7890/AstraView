@@ -40,7 +40,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     )
     target_compile_definitions(astra_view_linux_rasters PRIVATE QT_STATICPLUGIN)
     target_include_directories(astra_view_linux_rasters PRIVATE ${RAW_INCLUDE_DIRS})
-    target_link_libraries(astra_view_linux_rasters PRIVATE Qt6::Gui de265 ${RAW_SHARED} PkgConfig::JXL)
+    target_link_libraries(astra_view_linux_rasters PRIVATE Qt6::Gui de265 ${RAW_SHARED} PkgConfig::JXL ZLIB::ZLIB)
     target_link_libraries(astra_view_engine PRIVATE astra_view_linux_rasters)
 endif()
 add_library(astra_view_ui STATIC

@@ -8,6 +8,9 @@
 #include <memory>
 #include <QList>
 #include <QtEndian>
+#ifdef Q_OS_LINUX
+#include <zlib.h>
+#endif
 
 namespace RawDng
 {
@@ -252,6 +255,63 @@ bool decodeTile ( QByteArrayView stream, int w, int h, int channels, int bits, b
         }
     }
 }
+#ifdef Q_OS_LINUX
+// Debian's LibRaw can read uncompressed floating-point strips but ships
+// without its optional zlib decoder. Restore the original DNG samples in
+// TIFF byte order and let LibRaw handle their interpretation and rendering.
+bool inflateFloatTile (
+    QByteArrayView stream,
+    int            w,
+    int            h,
+    int            channels,
+    int            bytes,
+    int            predictor,
+    bool           little,
+    QByteArray&    output
+)
+{
+    const int       samples = w * channels;
+    const int       stride  = samples * bytes;
+    const qsizetype size    = qsizetype ( stride ) * h;
+    const int       step    = channels * ( predictor == 34895 ? 4 : predictor == 34894 ? 2 : 1 );
+    if ( predictor != 1 && predictor != 3 && predictor != 34894 && predictor != 34895 )
+        return false;
+    QByteArray rows ( size, Qt::Uninitialized );
+    uLongf     written  = size;
+    uLong      consumed = stream.size ();
+    if ( uncompress2 (
+             reinterpret_cast<Bytef*> ( rows.data () ),
+             &written,
+             reinterpret_cast<const Bytef*> ( stream.data () ),
+             &consumed
+         ) != Z_OK
+         || written != uLongf ( size ) || consumed != uLong ( stream.size () ) )
+        return false;
+    if ( predictor == 1 )
+    {
+        output = std::move ( rows );
+        return true;
+    }
+    output.resize ( size );
+    for ( int y = 0; y < h; ++y )
+    {
+        auto* line = reinterpret_cast<quint8*> ( rows.data () + qsizetype ( y ) * stride );
+        auto* dest = reinterpret_cast<quint8*> ( output.data () + qsizetype ( y ) * stride );
+        // Differences span all significance planes within a row. The most
+        // significant byte is first, independently of the TIFF endianness.
+        for ( int i = step; i < stride; ++i )
+            line[ i ] += line[ i - step ];
+        for ( int byte = 0; byte < bytes; ++byte )
+        {
+            const auto* src      = line + byte * samples;
+            const int   position = little ? bytes - 1 - byte : byte;
+            for ( int i = 0; i < samples; ++i )
+                dest[ i * bytes + position ] = src[ i ];
+        }
+    }
+    return true;
+}
+#endif
 } // namespace
 
 Plane find ( const QByteArray& file, QSize sensor, bool enhanced )
@@ -278,7 +338,11 @@ Plane find ( const QByteArray& file, QSize sensor, bool enhanced )
                        && t.field ( p, 257 ) == unsigned ( sensor.height () ) ) ) )
         {
             const bool fp = t.field ( p, 339, 1 ) == 3;
-            return { p, int ( channels ), fp, t.field ( p, 259 ) == 52546 };
+            Plane      plane{ p, int ( channels ), fp, t.field ( p, 259 ) == 52546 };
+#ifdef Q_OS_LINUX
+            plane.deflated = fp && t.field ( p, 259 ) == 8;
+#endif
+            return plane;
         }
         const auto sub = t.tag ( p, 330 );
         for ( quint32 k = 0; k < qMin ( t.items ( sub ), 16u ); ++k )
@@ -313,10 +377,22 @@ bool expand ( const QByteArray& file, QSize sensor, Plane plane, qint64 availabl
     const Tiff t{ file };
     const auto p = plane.ifd;
     const auto w = unsigned ( sensor.width () ), h = unsigned ( sensor.height () );
-    const auto bits = t.field ( p, 258 );
-    const int  c = plane.channels, bytes = plane.floating ? 4 : 2;
-    if ( !plane.jxl || !w || !h || ( plane.floating ? bits != 16 : bits < 8 || bits > 16 ) || t.field ( p, 284, 1 ) != 1
-         || t.field ( p, 317, 1 ) != 1 || !t.equal ( p, 258, c, bits )
+    const auto bits      = t.field ( p, 258 );
+    const int  c         = plane.channels;
+    int        bytes     = plane.floating ? 4 : 2;
+    const auto predictor = t.field ( p, 317, 1 );
+#ifdef Q_OS_LINUX
+    if ( plane.deflated )
+    {
+        if ( !plane.floating || ( bits != 16 && bits != 24 && bits != 32 ) )
+            return false;
+        bytes = int ( bits / 8 );
+    }
+    else
+#endif
+        if ( !plane.jxl || ( plane.floating ? bits != 16 : bits < 8 || bits > 16 ) || predictor != 1 )
+        return false;
+    if ( !w || !h || t.field ( p, 284, 1 ) != 1 || !t.equal ( p, 258, c, bits )
          || ( t.tag ( p, 339 ) && !t.equal ( p, 339, c, plane.floating ? 3 : 1 ) ) )
         return false;
     const bool tiled = t.tag ( p, 324 ) != 0;
@@ -355,16 +431,18 @@ bool expand ( const QByteArray& file, QSize sensor, Plane plane, qint64 availabl
         const auto offset = t.item ( offsets, i ), length = t.item ( lengths, i );
         const auto x = ( i % across ) * tw, y = ( i / across ) * th;
         const auto rows = qMin ( th, h - y ), cols = qMin ( tw, w - x );
-        if ( !length || !t.range ( offset, length )
-             || !decodeTile (
-                 QByteArrayView ( file ).sliced ( offset, length ),
-                 tw,
-                 tiled ? th : rows,
-                 c,
-                 bits,
-                 plane.floating,
-                 pixels
-             ) )
+        if ( !length || !t.range ( offset, length ) )
+            return false;
+        const auto block = QByteArrayView ( file ).sliced ( offset, length );
+#ifdef Q_OS_LINUX
+        if ( plane.deflated )
+        {
+            if ( !inflateFloatTile ( block, tw, tiled ? th : rows, c, bytes, predictor, t.little, pixels ) )
+                return false;
+        }
+        else
+#endif
+            if ( !decodeTile ( block, tw, tiled ? th : rows, c, bits, plane.floating, pixels ) )
             return false;
         for ( quint32 row = 0; row < rows; ++row )
         {
@@ -372,6 +450,21 @@ bool expand ( const QByteArray& file, QSize sensor, Plane plane, qint64 availabl
             auto*      line    = decoded.data () + base + qint64 ( lines[ row + y ] ) * w * c * bytes;
             auto*      dst     = line + x * c * bytes;
             const auto samples = cols * c;
+#ifdef Q_OS_LINUX
+            if ( plane.deflated )
+            {
+                if ( dx == 1 )
+                    std::memcpy ( dst, src, size_t ( samples ) * bytes );
+                else
+                    for ( unsigned col = 0; col < cols; ++col )
+                        std::memcpy (
+                            line + columns[ x + col ] * c * bytes,
+                            src + col * c * bytes,
+                            size_t ( c * bytes )
+                        );
+                continue;
+            }
+#endif
             if ( mapped || dx != 1 )
             {
                 for ( unsigned col = 0; col < cols; ++col )
