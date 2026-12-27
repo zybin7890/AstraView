@@ -31,11 +31,13 @@
 #include <QRadioButton>
 #include <QScreen>
 #include <QScrollArea>
+#include <QScrollBar>
 #include <QSettings>
 #include <QShortcut>
 #include <QSignalBlocker>
 #include <QSpinBox>
 #include <QStandardPaths>
+#include <QStyleOptionFrame>
 #include <QtConcurrentRun>
 #include <QTextDocument>
 #include <QThread>
@@ -127,9 +129,35 @@ QSpinBox* pixels ( const QString& name, const QString& code, int size )
     field->setFixedHeight ( 28 );
     return field;
 }
-QVBoxLayout* group ( QVBoxLayout* layout, const QString& title )
+// Keep the actual path in the line edit for copying, accessibility and tooltips.
+class OutputPath final : public QLineEdit
 {
-    auto h = label ( title, "font-size:12px;color:white;font-weight:600;padding-left:6px;" );
+protected:
+    void paintEvent ( QPaintEvent* event ) override
+    {
+        QStyleOptionFrame frame;
+        initStyleOption ( &frame );
+        const auto area =
+            style ()->subElementRect ( QStyle::SE_LineEditContents, &frame, this ).adjusted ( 2, 0, -2, 0 );
+        if ( hasFocus () || hasSelectedText () || fontMetrics ().horizontalAdvance ( text () ) <= area.width () )
+            return QLineEdit::paintEvent ( event );
+        QPainter painter ( this );
+        style ()->drawPrimitive ( QStyle::PE_PanelLineEdit, &frame, &painter, this );
+        painter.setPen ( palette ().color ( QPalette::Text ) );
+        painter.drawText (
+            area,
+            Qt::AlignLeft | Qt::AlignVCenter | Qt::TextSingleLine,
+            fontMetrics ().elidedText ( text (), Qt::ElideMiddle, area.width () )
+        );
+    }
+};
+QVBoxLayout* group ( QVBoxLayout* layout, const QString& title, QPushButton* jump = nullptr )
+{
+    QWidget* h = jump;
+    if ( jump )
+        jump->setText ( title );
+    else
+        h = label ( title, "font-size:12px;color:white;font-weight:600;padding-left:6px;" );
     h->setFixedHeight ( 20 );
     layout->addWidget ( h );
     auto box = new QFrame;
@@ -427,6 +455,8 @@ Converter::Converter (
         QPushButton {font-size:12px; background:#353535; border:none; border-radius:6px;padding:4px 10px; min-height:14px;}
         QPushButton:hover {background:#444;}
         QPushButton:focus {border:1px solid #58a9e7;}
+        QPushButton#jumpToOutput {background:transparent;text-align:left;padding:0 0 0 6px;color:white;font-weight:600;}
+        QPushButton#jumpToOutput:hover {background:#353535;}
         QPushButton#convertStart {background:#0077d4;color:white;}
         QPushButton#convertStart:hover {background:#1389eb;}
         QPushButton#convertStart, QPushButton#closeConverter, QPushButton#showOutput {min-height:30px;padding:4px 11px;}
@@ -614,7 +644,12 @@ Converter::Converter (
     adjust->setChecked ( value.active () );
     encoding->addWidget ( adjust );
     fields->addSpacing ( 9 );
-    auto output = group ( fields, "输出文件夹" );
+    auto jump = new QPushButton;
+    jump->setObjectName ( "jumpToOutput" );
+    jump->setToolTip ( "转到保存位置和文件名设置" );
+    jump->setCursor ( Qt::PointingHandCursor );
+    jump->setAutoDefault ( false );
+    auto output = group ( fields, "输出文件夹", jump );
     output->setSpacing ( 7 );
     output->setContentsMargins ( 10, 10, 10, 10 );
     location = new Combo;
@@ -623,6 +658,16 @@ Converter::Converter (
     location->addItems ( { "指定文件夹", "每张原图所在的文件夹", "每张原图旁的子文件夹", "系统图片文件夹" } );
     location->setToolTip ( "压缩包内的图片使用压缩包所在目录。剪贴板图片使用系统图片文件夹。" );
     output->addWidget ( location );
+    connect (
+        jump,
+        &QPushButton::clicked,
+        this,
+        [ this, area, jump ]
+        {
+            location->setFocus ( Qt::ShortcutFocusReason );
+            area->verticalScrollBar ()->setValue ( jump->y () - 4 );
+        }
+    );
     auto pathRow = new QHBoxLayout;
     folder       = new QLineEdit;
     folder->setObjectName ( "destination" );
@@ -646,7 +691,7 @@ Converter::Converter (
     prefix->setMaxLength ( 64 );
     output->addWidget ( prefix );
     output->addWidget ( label ( "保存位置预览" ) );
-    outputTarget = new QLineEdit;
+    outputTarget = new OutputPath;
     outputTarget->setObjectName ( "outputPreview" );
     outputTarget->setAccessibleName ( "保存位置预览" );
     outputTarget->setReadOnly ( true );

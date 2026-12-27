@@ -1691,6 +1691,7 @@ private slots:
         auto mode    = c.findChild<QComboBox*> ( "destinationMode" );
         auto sub     = c.findChild<QLineEdit*> ( "outputSubfolder" );
         auto target  = c.findChild<QLineEdit*> ( "outputPreview" );
+        auto jump    = c.findChild<QPushButton*> ( "jumpToOutput" );
         auto prefix  = c.findChild<QLineEdit*> ( "prefix" );
         auto all     = c.findChild<QPushButton*> ( "all" );
         auto start   = c.findChild<QPushButton*> ( "convertStart" );
@@ -1700,6 +1701,7 @@ private slots:
         auto threads = c.findChild<QComboBox*> ( "threads" );
         auto area    = c.findChild<QScrollArea*> ();
         QVERIFY ( mode && sub && target && prefix && all && start && open && status && errors && threads && area );
+        QVERIFY ( jump );
         QTest::mouseClick ( all, Qt::LeftButton );
         prefix->clear ();
         mode->setCurrentIndex ( 2 );
@@ -1707,8 +1709,14 @@ private slots:
         QVERIFY ( !start->isEnabled () );
         sub->setText ( "预览" );
         QTRY_COMPARE ( QDir::fromNativeSeparators ( target->text () ), a + "/预览/原图.png" );
-        area->ensureWidgetVisible ( target );
+        area->ensureWidgetVisible ( jump );
+        QTest::mouseClick ( jump, Qt::LeftButton );
+        QTRY_VERIFY ( !mode->visibleRegion ().isEmpty () );
+        QTRY_VERIFY ( target->visibleRegion ().boundingRect ().height () == target->height () );
         snapshot ( &c, "converter-output" );
+        QTest::mouseClick ( target, Qt::LeftButton );
+        QTest::keyClick ( target, Qt::Key_A, Qt::ControlModifier );
+        QCOMPARE ( target->selectedText (), QDir::toNativeSeparators ( a + "/预览/原图.png" ) );
         QTest::mouseClick ( start, Qt::LeftButton );
         QTRY_VERIFY ( open->isVisible () && open->menu () );
         QCOMPARE ( open->menu ()->actions ().size (), 2 );
