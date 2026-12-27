@@ -82,6 +82,41 @@ class Tiff
         auto d = sign ? double ( at<qint32> ( p + 4 ) ) : double ( at<quint32> ( p + 4 ) );
         return d ? n / d : 0;
     }
+    Offset tag ( Offset base, quint16 id, quint16 type, quint32 length ) const
+    {
+        if ( base < 8 || base > bytes.size () - 2 )
+            return 0;
+        const int count = at<quint16> ( base );
+        if ( count > 1024 || base + 2 + count * 12 + 4 > bytes.size () )
+            return 0;
+        Offset value = 0;
+        for ( int i = 0; i < count; ++i )
+        {
+            const Offset p = base + 2 + i * 12;
+            if ( at<quint16> ( p ) != id )
+                continue;
+            if ( value || at<quint16> ( p + 2 ) != type || at<quint32> ( p + 4 ) != length )
+                return 0;
+            value = p + 8;
+        }
+        return value;
+    }
+    QString coordinate ( Offset gps, quint16 id, char positive, char negative, int limit ) const
+    {
+        const Offset ref  = tag ( gps, id, 2, 2 );
+        const Offset data = tag ( gps, id + 1, 5, 3 );
+        if ( !ref || !data || bytes[ ref + 1 ] || ( bytes[ ref ] != positive && bytes[ ref ] != negative ) )
+            return {};
+        const Offset p = at<quint32> ( data );
+        if ( p < 8 || p > bytes.size () - 24 || !at<quint32> ( p + 4 ) || !at<quint32> ( p + 12 )
+             || !at<quint32> ( p + 20 ) )
+            return {};
+        const auto minutes = rational ( p + 8 ), seconds = rational ( p + 16 );
+        const auto degrees = rational ( p ) + minutes / 60 + seconds / 3600;
+        if ( minutes >= 60 || seconds >= 60 || degrees > limit )
+            return {};
+        return QString::number ( bytes[ ref ] == negative ? -degrees : degrees, 'f', 7 );
+    }
     QString text ( Offset p, quint32 count ) const
     {
         if ( count < 1 || count > 256 || p < 0 || count > bytes.size () - p )
@@ -212,6 +247,20 @@ public:
         }
         return 0;
     }
+    QString coordinates () const
+    {
+        if ( ( !le && !bytes.startsWith ( "MM" ) ) || at<quint16> ( 2 ) != 42 )
+            return {};
+        const Offset pointer = tag ( at<quint32> ( 4 ), 0x8825, 4, 1 );
+        if ( !pointer )
+            return {};
+        const Offset gps       = at<quint32> ( pointer );
+        const auto   latitude  = coordinate ( gps, 1, 'N', 'S', 90 );
+        const auto   longitude = coordinate ( gps, 3, 'E', 'W', 180 );
+        if ( latitude.isEmpty () || longitude.isEmpty () )
+            return {};
+        return latitude + ',' + longitude;
+    }
     Details details ( QString* comment = nullptr ) const
     {
         if ( bytes.size () < 8 || ( !le && !bytes.startsWith ( "MM" ) ) || at<quint16> ( 2 ) != 42 )
@@ -231,6 +280,11 @@ Details readExif ( const QByteArray& header )
 int exifOrientation ( QByteArrayView header )
 {
     return Tiff ( tiffHeader ( header ) ).orientation ();
+}
+QString exifCoordinates ( QByteArrayView header )
+{
+    // Keep location out of the general information and clipboard paths.
+    return Tiff ( tiffHeader ( header ) ).coordinates ();
 }
 QString promptComment ( QByteArrayView tiff )
 {

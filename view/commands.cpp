@@ -4,6 +4,7 @@
 #include "panels.h"
 #include "window.h"
 
+#include <optional>
 #include <QActionGroup>
 #include <QApplication>
 #include <QClipboard>
@@ -20,11 +21,19 @@
 #include <QPrintDialog>
 #include <QPrinter>
 #include <QProcess>
+#include <QPushButton>
 #include <QRandomGenerator>
 #include <QRegularExpression>
+#include <QScopeGuard>
 #include <QScreen>
 #include <QStandardPaths>
 #include <QUrl>
+#ifdef Q_OS_WIN
+#include <windows.h>
+#else
+#include <QStorageInfo>
+#include <sys/stat.h>
+#endif
 
 namespace view
 {
@@ -1132,10 +1141,32 @@ void Window::prepareActions ()
             sendTo ( 0, true );
         }
     );
+    set (
+        nullptr,
+        "frameToggle",
+        "显示主窗口边框",
+        {},
+        prefs.showBorder,
+        [ this ]
+        {
+            applyBorder ();
+        }
+    );
     prepareExtraActions ();
     add (
         editMenu,
-        { "copy", "paste", "copyInfo", "copyPath", "", "convert", "saveAs", "crop", "adjust", "rename", "delete" }
+        { "copy",
+            "paste",
+            "copyInfo",
+            "copyPath",
+            "",
+            "convert",
+            "saveAs",
+            "saveScaled",
+            "crop",
+            "adjust",
+            "rename",
+            "delete" }
     );
     filePopup ();
     add ( contextMenu, { "open", "folder", "select" } );
@@ -1164,6 +1195,33 @@ void Window::prepareExtraActions ()
     {
         act ( id, label, {}, run );
     };
+    bind (
+        "gps",
+        "在地图上查看拍摄位置…",
+        [ this ]
+        {
+            openMap ();
+        }
+    );
+    bind (
+        "deletePermanent",
+        "永久删除文件…",
+        [ this ]
+        {
+            deletePermanent ();
+        }
+    );
+    bind (
+        "saveScaled",
+        "按当前缩放比例另存为…",
+        [ this ]
+        {
+            saveAs ( true );
+        }
+    );
+    for ( auto id : { "frameToggle", "gps", "deletePermanent", "saveScaled" } )
+        actions[ id ]->setAutoRepeat ( false );
+    pictureMenu->addAction ( actions[ "gps" ] );
     bind (
         "clone",
         "在新窗口中打开当前图集",
@@ -1400,6 +1458,8 @@ void Window::refreshActions ()
     bool regular = disk && !entries.at ( current ).inArchive ();
     for ( auto id : { "rename", "delete", "editor" } )
         actions[ id ]->setEnabled ( regular && !busy );
+    for ( auto id : { "gps", "deletePermanent" } )
+        actions[ id ]->setEnabled ( regular && valid );
     actions[ "wallpaper" ]->setEnabled ( valid );
     actions[ "prompts" ]->setEnabled ( valid );
     for ( int i = 0; i < 3; ++i )
@@ -1410,6 +1470,7 @@ void Window::refreshActions ()
         auto id :
         { "print",
             "saveAs",
+            "saveScaled",
             "convert",
             "copy",
             "copyInfo",
@@ -1441,6 +1502,7 @@ void Window::refreshActions ()
         actions[ QString ( "channel%1" ).arg ( i ) ]->setChecked ( effects.tone.channel == i );
     actions[ "stop" ]->setEnabled ( slideTimer.isActive () );
     actions[ "strip" ]->setChecked ( prefs.strip );
+    actions[ "frameToggle" ]->setChecked ( prefs.showBorder );
     actions[ "exif" ]->setChecked ( exif->isVisible () );
     actions[ "alwaysTop" ]->setChecked ( windowFlags ().testFlag ( Qt::WindowStaysOnTopHint ) );
     actions[ "negative" ]->setChecked ( effects.tone.negative );
@@ -1531,6 +1593,31 @@ void Window::startCrop ()
         toggleMovie ();
     canvas->setCropping ( !canvas->cropping () );
 }
+QImage Window::scaledImage ( const QImage& image )
+{
+    const auto size = ( image.size () * canvas->zoom () ).expandedTo ( { 1, 1 } );
+    if ( size == image.size () )
+        return image;
+    const auto pixels = qint64 ( size.width () ) * size.height ();
+    if ( pixels > 256LL * 1024 * 1024 / qMax ( 4, image.depth () / 8 ) )
+    {
+        notice ( "缩放后的图片过大，请先缩小" );
+        return {};
+    }
+    const auto& p = prefs.canvas;
+    QImage      result;
+    if ( pixels <= 12LL * 1024 * 1024 && p.filter )
+        result = resamplePhoto ( image, size, int ( p.sampling ), p.filter == 2 ? p.sharpness : 0 );
+    else
+        result = image.scaled (
+            size,
+            Qt::IgnoreAspectRatio,
+            p.filter && p.sampling != Sampling::Pixel ? Qt::SmoothTransformation : Qt::FastTransformation
+        );
+    if ( result.isNull () )
+        notice ( "可用内存不足，无法缩放图片" );
+    return result;
+}
 void Window::copyImage ( bool scaled )
 {
     if ( !loaded () || rendering )
@@ -1540,25 +1627,9 @@ void Window::copyImage ( bool scaled )
         image = image.copy ( canvas->selection () );
     if ( scaled )
     {
-        const auto size = ( image.size () * canvas->zoom () ).expandedTo ( { 1, 1 } );
-        if ( size != image.size () )
-        {
-            const auto pixels = qint64 ( size.width () ) * size.height ();
-            if ( pixels > 256LL * 1024 * 1024 / qMax ( 4, image.depth () / 8 ) )
-            {
-                notice ( "缩放后的图片过大，请先缩小再复制" );
-                return;
-            }
-            const auto& p = prefs.canvas;
-            if ( pixels <= 12LL * 1024 * 1024 && p.filter )
-                image = resamplePhoto ( image, size, int ( p.sampling ), p.filter == 2 ? p.sharpness : 0 );
-            else
-                image = image.scaled (
-                    size,
-                    Qt::IgnoreAspectRatio,
-                    p.filter && p.sampling != Sampling::Pixel ? Qt::SmoothTransformation : Qt::FastTransformation
-                );
-        }
+        image = scaledImage ( image );
+        if ( image.isNull () )
+            return;
     }
     if ( image.isNull () )
     {
@@ -1576,7 +1647,7 @@ void Window::copyInfo ()
     qApp->clipboard ()->setText ( panel->information () );
     notice ( "已复制图片信息" );
 }
-void Window::saveAs ()
+void Window::saveAs ( bool scaled )
 {
     if ( !loaded () )
         return;
@@ -1595,20 +1666,29 @@ void Window::saveAs ()
         }
         image = image.copy ( canvas->selection () );
     }
+    if ( scaled )
+    {
+        image = scaledImage ( image );
+        if ( image.isNull () )
+            return;
+    }
     QStringList filters;
     for ( auto fmt : writeFormats () )
         filters << QString ( "%1 (*.%2)" ).arg ( fmt.toUpper (), fmt );
     const auto original = photo.format + " 原值 · 32 位浮点 TIFF（不应用编辑） (*.tif *.tiff)";
-    if ( photo.floatChannels && !canvas->cropping () )
+    if ( photo.floatChannels && !scaled && !canvas->cropping () )
         filters << original;
     QString selected = filters.value ( 0 );
     auto    dest =
         browseDir.isEmpty () ? QStandardPaths::writableLocation ( QStandardPaths::PicturesLocation ) : browseDir;
-    auto stem =
-        validatedStem ( QFileInfo ( fileLabel () ).completeBaseName () ) + ( canvas->cropping () ? "-裁剪" : "-副本" );
+    auto stem = validatedStem ( QFileInfo ( fileLabel () ).completeBaseName () )
+              + ( scaled                ? "-缩放"
+                  : canvas->cropping () ? "-裁剪"
+                                        : "-副本" );
     auto path = QFileDialog::getSaveFileName (
         this,
-        "另存为",
+        scaled ? QString ( "按当前缩放比例另存为 · %1 × %2" ).arg ( image.width () ).arg ( image.height () )
+               : QString ( "另存为" ),
         QDir ( dest ).absoluteFilePath ( stem ),
         filters.join ( ";;" ),
         &selected,
@@ -1720,6 +1800,153 @@ void Window::rename ()
             e = next;
     entries[ current ] = next;
     sort ( prefs.sort, prefs.descending );
+}
+namespace
+{
+struct LocalPhoto
+{
+    quint64 volume, file;
+    bool    operator== ( const LocalPhoto& ) const = default;
+};
+
+// Never use the archive's path, a link, or a network path for either command.
+// Reopen and compare the file identity after the modal confirmation.
+std::optional<LocalPhoto> localPhoto ( const Entry& entry, const LocalPhoto* remove = nullptr )
+{
+    const auto path = QDir::fromNativeSeparators ( entry.path );
+    if ( entry.clipboard () || entry.inArchive () || !QDir::isAbsolutePath ( path ) || path.startsWith ( "//" )
+         || !supported ( path ) || archiveFile ( path ) )
+        return {};
+#ifdef Q_OS_WIN
+    if ( path.size () < 4 || path.mid ( 1, 2 ) != ":/" || path.indexOf ( ':', 2 ) >= 0 )
+        return {};
+    const auto root  = QDir::toNativeSeparators ( path.left ( 3 ) ).toStdWString ();
+    const auto drive = GetDriveTypeW ( root.c_str () );
+    if ( drive != DRIVE_FIXED && drive != DRIVE_REMOVABLE && drive != DRIVE_RAMDISK )
+        return {};
+#else
+    const auto device = QStorageInfo ( path ).device ();
+    if ( !device.startsWith ( "/dev/" ) && device != "tmpfs" && device != "overlay" )
+        return {};
+#endif
+    const QFileInfo info ( path );
+    if ( !info.isFile () || info.isSymLink () || info.size () != entry.bytes || info.lastModified () != entry.modified )
+        return {};
+#ifdef Q_OS_WIN
+    const auto   native = QDir::toNativeSeparators ( path ).toStdWString ();
+    const HANDLE h      = CreateFileW (
+        native.c_str (),
+        FILE_READ_ATTRIBUTES | ( remove ? DELETE : 0 ),
+        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+        nullptr,
+        OPEN_EXISTING,
+        FILE_FLAG_OPEN_REPARSE_POINT,
+        nullptr
+    );
+    if ( h == INVALID_HANDLE_VALUE )
+        return {};
+    const auto close = qScopeGuard (
+        [ h ]
+        {
+            CloseHandle ( h );
+        }
+    );
+    BY_HANDLE_FILE_INFORMATION file{};
+    if ( GetFileType ( h ) != FILE_TYPE_DISK || !GetFileInformationByHandle ( h, &file )
+         || ( file.dwFileAttributes
+              & ( FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_SYSTEM ) ) )
+        return {};
+    const LocalPhoto id{ file.dwVolumeSerialNumber, quint64 ( file.nFileIndexHigh ) << 32 | file.nFileIndexLow };
+    if ( remove )
+    {
+        FILE_DISPOSITION_INFO disposition{ TRUE };
+        if ( *remove != id
+             || !SetFileInformationByHandle ( h, FileDispositionInfo, &disposition, sizeof ( disposition ) ) )
+            return {};
+    }
+#else
+    struct stat file{};
+    if ( lstat ( QFile::encodeName ( path ).constData (), &file ) != 0 || !S_ISREG ( file.st_mode ) )
+        return {};
+    const LocalPhoto id{ quint64 ( file.st_dev ), quint64 ( file.st_ino ) };
+    if ( remove && ( *remove != id || !QFile::remove ( path ) ) )
+        return {};
+#endif
+    return id;
+}
+
+bool confirmPhotoAction ( QWidget* parent, bool deleting, const QString& detail )
+{
+    QMessageBox box (
+        deleting ? QMessageBox::Warning : QMessageBox::Question,
+        deleting ? "永久删除文件" : "查看拍摄位置",
+        deleting ? "要永久删除这张图片吗？文件将跳过回收站，无法撤销。"
+                 : "要在浏览器中打开 Google 地图吗？仅向地图发送以下坐标，不上传照片。",
+        QMessageBox::Cancel,
+        parent
+    );
+    box.setObjectName ( deleting ? "confirmPermanentDelete" : "confirmMap" );
+    box.setTextFormat ( Qt::PlainText );
+    box.setInformativeText ( detail );
+    auto accept = box.addButton (
+        deleting ? "永久删除" : "打开地图",
+        deleting ? QMessageBox::DestructiveRole : QMessageBox::AcceptRole
+    );
+    accept->setAutoDefault ( false );
+    box.setDefaultButton ( QMessageBox::Cancel );
+    box.setEscapeButton ( QMessageBox::Cancel );
+    box.exec ();
+    return box.clickedButton () == accept;
+}
+} // namespace
+void Window::openMap ()
+{
+    if ( !loaded () )
+        return;
+    const auto entry = entries.at ( current );
+    const auto file  = localPhoto ( entry );
+    if ( !file )
+        return notice ( "仅支持未更改的本地图片" );
+    auto coordinates = exifCoordinates ( photo.exif );
+    if ( photo.exif.isEmpty () )
+    {
+        // TIFF / RAW may carry the directory in the source itself.
+        QFile source ( entry.path );
+        if ( source.open ( QIODevice::ReadOnly ) )
+            coordinates = exifCoordinates ( source.read ( 512 * 1024 ) );
+    }
+    if ( coordinates.isEmpty () )
+        return notice ( "这张图片没有有效的 EXIF 拍摄位置" );
+    if ( !confirmPhotoAction ( this, false, coordinates ) )
+        return;
+    if ( !loaded () || entries.at ( current ).key () != entry.key () || localPhoto ( entry ) != file )
+        return notice ( "图片已更改，未打开地图" );
+    const auto url = QUrl::fromEncoded (
+        "https://www.google.com/maps/search/?api=1&query=" + QUrl::toPercentEncoding ( coordinates )
+    );
+    if ( !QDesktopServices::openUrl ( url ) )
+        notice ( "无法打开浏览器" );
+}
+void Window::deletePermanent ()
+{
+    if ( !loaded () )
+        return;
+    const auto entry = entries.at ( current );
+    const auto file  = localPhoto ( entry );
+    if ( !file )
+        return notice ( "仅可永久删除未更改的本地图片" );
+    if ( !confirmPhotoAction ( this, true, QDir::toNativeSeparators ( entry.path ) ) )
+        return;
+    if ( !loaded () || entries.at ( current ).key () != entry.key () )
+        return notice ( "当前图片已更改，未删除文件" );
+    stopMovie ();
+    if ( !localPhoto ( entry, &*file ) )
+    {
+        notice ( "文件已更改或无法删除，原文件已保留" );
+        startMovie ();
+        return;
+    }
+    removeCurrent ();
 }
 void Window::trash ()
 {

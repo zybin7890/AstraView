@@ -76,6 +76,7 @@ mkdir -p "$doc" "$pkg/DEBIAN" debian
     printf '%s\n' 'See /usr/share/doc/libqt6widgets6/copyright, /usr/share/doc/libsqlite3-0/copyright, /usr/share/doc/zlib1g/copyright, /usr/share/doc/libde265-0/copyright, /usr/share/doc/libheif1/copyright, /usr/share/doc/libheif-plugin-libde265/copyright, /usr/share/doc/libjxr0t64/copyright, /usr/share/doc/libraw23t64/copyright, /usr/share/doc/libjxl0.11/copyright and /usr/share/doc/7zip/copyright.'
 } > "$doc/copyright"
 gzip -9n < "$src/view/README.md" > "$doc/README.md.gz"
+install -m644 "$src/packaging/bandiview-keys.ini" "$doc/bandiview-keys.ini"
 if [[ -f "$src/THIRD_PARTY.md" ]]; then
     gzip -9n < "$src/THIRD_PARTY.md" > "$doc/THIRD_PARTY.md.gz"
 fi

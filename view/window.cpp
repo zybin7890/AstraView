@@ -227,7 +227,15 @@ Window::Window ( const QString& config, QWidget* parent )
             changeEffects ( e, true );
         }
     );
-    connect ( panel, &Panel::save, this, &Window::saveAs );
+    connect (
+        panel,
+        &Panel::save,
+        this,
+        [ this ]
+        {
+            saveAs ();
+        }
+    );
     connect ( panel, &Panel::copy, this, &Window::copyInfo );
     connect ( panel, &Panel::crop, this, &Window::startCrop );
     connect (

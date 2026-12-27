@@ -7,7 +7,7 @@ param(
     [Parameter(Mandatory)][string]$Destination,
     [string]$SevenZip="$env:ProgramFiles\7-Zip",
     [string]$Iscc='ISCC.exe',
-    [string]$Version='1.13.1',
+    [string]$Version='1.13.2',
     [switch]$StageOnly,
     [switch]$PortableOnly
 )
@@ -103,6 +103,11 @@ if ($kind -eq 'view') {
 if ($StageOnly -and !$PortableOnly) {return}
 $marker=Join-Path $stage 'portable.flag'
 New-Item -ItemType File -Path $marker -ErrorAction Stop | Out-Null
+$keyFile=Join-Path $stage 'Data\view.ini'
+if ($kind -eq 'view') {
+    New-Item -ItemType Directory -Path (Split-Path $keyFile -Parent) -Force | Out-Null
+    Copy-Item -LiteralPath "$PSScriptRoot\bandiview-keys.ini" -Destination $keyFile
+}
 if ($StageOnly) {return}
 $archive=Join-Path $Destination "$App-$Version-win11-x64-portable.zip"
 Push-Location $Destination
@@ -112,6 +117,7 @@ try {
 } finally { Pop-Location }
 if ($PortableOnly) {return}
 # The installed copy uses the user's normal profile.
+if ($kind -eq 'view') {Remove-Item -LiteralPath $keyFile -ErrorAction Stop}
 Remove-Item -LiteralPath $marker -ErrorAction Stop
 & $Iscc '/Qp' "/DApp=$App" "/DVersion=$Version" "/DPayload=$stage" "/DOutput=$Destination" "/DAppIcon=$root\art\$kind.ico" "$PSScriptRoot\windows.iss"
 if ($LASTEXITCODE) { throw "Inno Setup build failed" }

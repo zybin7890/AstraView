@@ -12,10 +12,12 @@
 #include <QColorSpace>
 #include <QComboBox>
 #include <QDataStream>
+#include <QDesktopServices>
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QDropEvent>
 #include <QFile>
+#include <QFileDialog>
 #include <QImageReader>
 #include <QInputDialog>
 #include <QKeySequenceEdit>
@@ -23,6 +25,7 @@
 #include <QLineEdit>
 #include <QListWidget>
 #include <QMenu>
+#include <QMessageBox>
 #include <QMimeData>
 #include <QMovie>
 #include <QPainter>
@@ -107,12 +110,27 @@ Entry fromPath ( const QString& path )
     QFileInfo f ( path );
     return { f.absoluteFilePath (), {}, f.size (), f.lastModified (), {} };
 }
+QByteArray locationTiff ()
+{
+    // Synthetic TIFF, 12° 30' S and 45° 15' 22.5" W, no personal photo.
+    return QByteArray::fromHex (
+        "49492a0008000000010025880400010000001a00000000000000040001000200"
+        "0200000053000000020005000300000050000000030002000200000057000000"
+        "040005000300000068000000000000000c000000010000001e00000001000000"
+        "00000000010000002d000000010000000f000000010000002d00000002000000"
+    );
+}
 } // namespace
 class WorkflowTest final : public QObject
 {
     Q_OBJECT
-    QTemporaryDir dir;
-    QString       gallery, first, second, last, archive;
+    QTemporaryDir    dir;
+    QString          gallery, first, second, last, archive;
+    QList<QUrl>      mapRequests;
+    Q_INVOKABLE void recordMap ( const QUrl& url )
+    {
+        mapRequests.append ( url );
+    }
 private slots:
     void initTestCase ()
     {
@@ -233,6 +251,32 @@ private slots:
         tiff[ 18 ] = char ( 255 );
         tiff[ 19 ] = char ( 255 );
         QVERIFY ( readExif ( tiff ).isEmpty () );
+    }
+    void gpsCoordinates ()
+    {
+        auto data = locationTiff ();
+        QCOMPARE ( exifCoordinates ( data ), "-12.5000000,-45.2562500" );
+        auto big = QByteArray::fromHex (
+            "4d4d002a00000008000188250004000000010000001a00000000000400010002"
+            "000000024e000000000200050000000300000050000300020000000245000000"
+            "000400050000000300000068000000000000000c000000010000001e00000001"
+            "00000000000000010000002d000000010000000f000000010000002d00000002"
+        );
+        QCOMPARE ( exifCoordinates ( big ), "12.5000000,45.2562500" );
+        for ( auto p : { 18, 36, 48, 60, 72, 80, 88, 104, 120 } )
+        {
+            auto bad = data;
+            bad[ p ] = char ( 255 );
+            QVERIFY ( exifCoordinates ( bad ).isEmpty () );
+        }
+        for ( auto p : { 84, 92, 100, 108, 116, 124 } )
+        {
+            auto bad = data;
+            bad[ p ] = 0;
+            QVERIFY ( exifCoordinates ( bad ).isEmpty () );
+        }
+        for ( int i = 0; i < data.size (); ++i )
+            QVERIFY ( exifCoordinates ( data.left ( i ) ).isEmpty () );
     }
     void effectsAndResize ()
     {
@@ -1319,6 +1363,210 @@ private slots:
         QTest::keyClick ( w.surface (), Qt::Key_End, Qt::AltModifier );
         QCOMPARE ( w.movie->currentFrameNumber (), 1 );
         QCOMPARE ( w.movie->state (), QMovie::Paused );
+        w.close ();
+    }
+    void frameShortcut ()
+    {
+        const auto config = dir.filePath ( "frame-key.ini" );
+        QSettings  settings ( config, QSettings::IniFormat );
+        settings.setValue ( "keys/frameToggle", "Shift+F5" );
+        settings.setValue ( "keys/filePopup", "Alt+F" );
+        settings.setValue ( "lockTop", true );
+        {
+            Window w ( config );
+            w.resize ( 720, 520 );
+            w.show ();
+            w.open ( { first } );
+            QTRY_VERIFY ( w.loaded () );
+            auto c = w.surface ();
+            w.activateWindow ();
+            c->setFocus ();
+            QTRY_VERIFY ( w.isActiveWindow () );
+            c->actual ( 4. );
+            QTRY_COMPARE ( c->zoom (), 4. );
+            const auto outer = w.geometry (), inner = c->geometry ();
+            const auto focus = c->position () + c->pos ();
+            const auto flags = w.windowFlags ();
+            QCOMPARE ( inner.x (), 1 );
+            for ( bool shown : { false, true, false } )
+            {
+                QTest::keyClick ( c, Qt::Key_F5, Qt::ShiftModifier );
+                QCOMPARE ( w.prefs.showBorder, shown );
+                QCOMPARE ( w.actions[ "frameToggle" ]->isChecked (), shown );
+                QCOMPARE ( w.windowFlags (), flags );
+                QCOMPARE ( w.geometry (), outer );
+                QCOMPARE ( c->geometry (), shown ? inner : inner.adjusted ( -1, -1, 1, 1 ) );
+                QCOMPARE ( c->zoom (), 4. );
+                QCOMPARE ( c->position () + c->pos (), focus );
+                QVERIFY ( w.prefs.lockTop );
+            }
+            QTest::keyClick ( c, Qt::Key_F, Qt::AltModifier );
+            QTRY_VERIFY ( w.fileMenu->isVisible () );
+            w.fileMenu->close ();
+            w.close ();
+        }
+        Window restored ( config );
+        QVERIFY ( !restored.prefs.showBorder );
+        QVERIFY ( !restored.actions[ "frameToggle" ]->isChecked () );
+    }
+    void photoShortcuts ()
+    {
+        QTemporaryDir images ( dir.filePath ( "photo-XXXXXX" ) );
+        QVERIFY ( images.isValid () );
+        const auto path = images.filePath ( "01.jpg" ), other = images.filePath ( "02.png" );
+        QBuffer    jpeg;
+        QVERIFY ( jpeg.open ( QIODevice::WriteOnly ) );
+        QVERIFY ( QImage ( first ).save ( &jpeg, "JPEG" ) );
+        const auto bytes = mergeExif ( jpeg.data (), locationTiff (), QSize ( 360, 540 ) );
+        QFile      file ( path );
+        QVERIFY ( file.open ( QIODevice::WriteOnly ) );
+        QCOMPARE ( file.write ( bytes ), bytes.size () );
+        file.close ();
+        fixture ( other, Qt::blue );
+
+        const auto config = dir.filePath ( "photo-keys.ini" );
+        QSettings  settings ( config, QSettings::IniFormat );
+        settings.setValue ( "keys/gps", "Ctrl+Shift+G" );
+        settings.setValue ( "keys/deletePermanent", "Shift+Del" );
+        settings.setValue ( "confirmDelete", false ); // ordinary Delete preference must not bypass this prompt
+        mapRequests.clear ();
+        QDesktopServices::setUrlHandler ( "https", this, "recordMap" );
+        const auto cleanup = qScopeGuard (
+            []
+            {
+                QDesktopServices::unsetUrlHandler ( "https" );
+            }
+        );
+        Window w ( config );
+        w.show ();
+        w.open ( { path } );
+        QTRY_VERIFY ( w.loaded () );
+        QCOMPARE ( w.pageCount (), 2 );
+        auto c   = w.surface ();
+        auto run = [ & ] ( bool deleting, bool accept, bool replace = false )
+        {
+            w.activateWindow ();
+            c->setFocus ();
+            QTRY_VERIFY ( w.isActiveWindow () );
+            bool   shown = false, safe = false, details = false, replaced = false;
+            QTimer timer;
+            timer.setSingleShot ( true );
+            connect (
+                &timer,
+                &QTimer::timeout,
+                this,
+                [ & ]
+                {
+                    auto dialog = qobject_cast<QMessageBox*> ( qApp->activeModalWidget () );
+                    if ( !dialog )
+                        return;
+                    shown   = dialog->objectName () == ( deleting ? "confirmPermanentDelete" : "confirmMap" );
+                    safe    = dialog->defaultButton () == dialog->button ( QMessageBox::Cancel )
+                           && dialog->escapeButton () == dialog->button ( QMessageBox::Cancel );
+                    details = dialog->informativeText ()
+                           == ( deleting ? QDir::toNativeSeparators ( path ) : QString ( "-12.5000000,-45.2562500" ) );
+                    if ( replace )
+                    {
+                        const auto before = images.filePath ( "held.original" );
+                        const auto date   = QFileInfo ( path ).lastModified ();
+                        replaced          = QFile::rename ( path, before ) && QFile::copy ( before, path );
+                        QFile replacement ( path );
+                        replaced = replaced && replacement.open ( QIODevice::ReadWrite )
+                                && replacement.setFileTime ( date, QFileDevice::FileModificationTime );
+                    }
+                    if ( accept && shown && safe && details && ( !replace || replaced ) )
+                        for ( auto button : dialog->buttons () )
+                            if ( dialog->buttonRole ( button )
+                                 == ( deleting ? QMessageBox::DestructiveRole : QMessageBox::AcceptRole ) )
+                            {
+                                button->click ();
+                                return;
+                            }
+                    QTest::keyClick ( dialog, Qt::Key_Return );
+                }
+            );
+            timer.start ( 20 );
+            if ( deleting )
+                QTest::keyClick ( c, Qt::Key_Delete, Qt::ShiftModifier );
+            else
+                QTest::keyClick ( c, Qt::Key_G, Qt::ControlModifier | Qt::ShiftModifier );
+            QVERIFY ( shown && safe && details );
+            QVERIFY ( !replace || replaced );
+        };
+        QVERIFY ( !w.actions[ "deletePermanent" ]->autoRepeat () );
+        QVERIFY ( !w.prefs.confirmDelete );
+        run ( false, false );
+        QVERIFY ( mapRequests.isEmpty () );
+        run ( false, true );
+        QCOMPARE ( mapRequests.size (), 1 );
+        QCOMPARE (
+            mapRequests.front ().toEncoded (),
+            "https://www.google.com/maps/search/?api=1&query=-12.5000000%2C-45.2562500"
+        );
+        run ( true, false );
+        QVERIFY ( QFile::exists ( path ) );
+        run ( true, true, true );
+        QVERIFY ( QFile::exists ( path ) );
+        QCOMPARE ( w.pageCount (), 2 );
+        w.open ( { path } );
+        QTRY_VERIFY ( w.loaded () );
+        run ( true, true );
+        QVERIFY ( !QFile::exists ( path ) );
+        QVERIFY ( QFile::exists ( other ) );
+        QTRY_VERIFY ( w.loaded () && w.pageCount () == 1 );
+        w.actions[ "gps" ]->trigger ();
+        QCOMPARE ( mapRequests.size (), 1 );
+        w.openMemory ( QImage ( other ) );
+        QTRY_VERIFY ( w.loaded () && w.entries.first ().clipboard () );
+        QVERIFY ( !w.actions[ "deletePermanent" ]->isEnabled () );
+        QVERIFY ( !w.actions[ "gps" ]->isEnabled () );
+        w.close ();
+    }
+    void saveScaledShortcut ()
+    {
+        if ( qApp->platformName () != "offscreen" )
+            QSKIP ( "This test drives the isolated, non-native file picker only." );
+        const auto config = dir.filePath ( "scaled-save.ini" );
+        QSettings  settings ( config, QSettings::IniFormat );
+        settings.setValue ( "keys/saveScaled", "Ctrl+Alt+S" );
+        Window w ( config );
+        w.show ();
+        w.open ( { first } );
+        QTRY_VERIFY ( w.loaded () );
+        auto c = w.surface ();
+        w.activateWindow ();
+        c->setFocus ();
+        QTRY_VERIFY ( w.isActiveWindow () );
+        c->actual ( .5 );
+        QTRY_COMPARE ( c->zoom (), .5 );
+        const auto output = dir.filePath ( "scaled.png" );
+        bool       shown  = false;
+        QTimer::singleShot (
+            50,
+            &w,
+            [ & ]
+            {
+                auto picker = qobject_cast<QFileDialog*> ( qApp->activeModalWidget () );
+                if ( !picker )
+                    return;
+                shown = picker->windowTitle ().contains ( "180 × 270" );
+                // With a focused filename edit, Qt 6.8 can keep the suggested
+                // basename when selectFile() switches to a different directory.
+                picker->setDirectory ( dir.path () );
+                auto edit = picker->findChild<QLineEdit*> ( "fileNameEdit" );
+                if ( !edit )
+                {
+                    picker->reject ();
+                    return;
+                }
+                edit->setText ( QFileInfo ( output ).fileName () );
+                QMetaObject::invokeMethod ( picker, "accept" );
+            }
+        );
+        QTest::keyClick ( c, Qt::Key_S, Qt::ControlModifier | Qt::AltModifier );
+        QVERIFY ( shown );
+        QCOMPARE ( QImage ( output ).size (), QSize ( 180, 270 ) );
+        QCOMPARE ( QImage ( first ).size (), QSize ( 360, 540 ) );
         w.close ();
     }
     void extraShortcuts ()

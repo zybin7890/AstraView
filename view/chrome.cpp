@@ -29,6 +29,7 @@
 #ifdef Q_OS_WIN
 // clang-format off
 #include <windows.h>
+#include <dwmapi.h>
 #include <windowsx.h>
 // clang-format on
 #endif
@@ -583,6 +584,19 @@ void Window::refreshBars ()
     maximizeButton->setToolTip ( withShortcut ( maximizeLabel, actions[ "maximize" ] ) );
     maximizeButton->setAccessibleName ( maximizeButton->toolTip () );
 }
+void Window::applyBorder ()
+{
+#ifdef Q_OS_WIN
+    if ( internalWinId () && qApp->platformName () == "windows" )
+    {
+        // Windows 11 DWMWA_BORDER_COLOR, DEFAULT / NONE. Do not recreate
+        // the native window: the title and controls are independent overlays.
+        const COLORREF color = prefs.showBorder ? 0xffffffffu : 0xfffffffeu;
+        DwmSetWindowAttribute ( reinterpret_cast<HWND> ( internalWinId () ), 34, &color, sizeof ( color ) );
+    }
+#endif
+    rearrange ();
+}
 void Window::rearrange ()
 {
     if ( !canvas || !top || !sheet )
@@ -595,11 +609,12 @@ void Window::rearrange ()
     const bool hasFile     = current >= 0;
     const int  stripH      = hasFile && prefs.strip && !isFullScreen () ? strip->height () : 0;
     const int  aside       = panel->isHidden () || w < 535 ? 0 : panel->width ();
+    const int  edge        = prefs.showBorder ? 1 : 0;
     canvas->setGeometry (
-        1,
-        topInset + 1,
-        qMax ( 1, w - aside - 2 ),
-        qMax ( 1, h - topInset - bottomInset - stripH - 2 )
+        edge,
+        topInset + edge,
+        qMax ( 1, w - aside - 2 * edge ),
+        qMax ( 1, h - topInset - bottomInset - stripH - 2 * edge )
     );
     strip->setVisible ( stripH > 0 );
     if ( stripH )
@@ -780,6 +795,8 @@ bool Window::eventFilter ( QObject* object, QEvent* event )
     auto widget = qobject_cast<QWidget*> ( object );
     if ( !widget || widget->window () != this )
         return QMainWindow::eventFilter ( object, event );
+    if ( widget == this && event->type () == QEvent::Show )
+        applyBorder ();
     if ( event->type () == QEvent::MouseMove )
     {
         auto mouse = static_cast<QMouseEvent*> ( event );

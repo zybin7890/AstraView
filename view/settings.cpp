@@ -128,6 +128,7 @@ void booleanPreferences ( Preferences& p, F field )
     field ( "escapeQuit", p.escapeQuit );
     field ( "descending", p.descending );
     field ( "lockTop", p.lockTop );
+    field ( "showBorder", p.showBorder );
     field ( "lockBottom", p.lockBottom );
     field ( "filmstrip", p.strip );
     field ( "animationInfo", p.animationInfo );
@@ -625,6 +626,7 @@ void Window::options ()
     OptionPage appearance ( pages );
     appearance.group ( "浏览设置" );
     appearance.toggle ( "锁定顶部菜单栏", draft.lockTop );
+    appearance.toggle ( "显示主窗口边框", draft.showBorder );
     appearance.toggle ( "锁定底部控制栏", draft.lockBottom );
     appearance.toggle ( "隐藏顶部菜单时在图像上显示文件名 (Shift+Tab)", draft.miniTitle );
     appearance.toggle ( "显示动画信息控制栏 (Alt+A)", draft.animationInfo );
@@ -1062,6 +1064,8 @@ void Window::options ()
     if ( slideTimer.isActive () )
         slideTimer.setInterval ( 1000 * prefs.slideSeconds );
     canvas->setPrefs ( prefs.canvas );
+    if ( old.showBorder != prefs.showBorder )
+        applyBorder ();
 #ifdef Q_OS_WIN
     monitor->setEnabled ( prefs.followMonitor );
 #endif

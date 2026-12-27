@@ -120,6 +120,7 @@ Photo readPhoto (
 Details    readExif ( const QByteArray& header );
 QByteArray exifPayload ( const QByteArray& header );
 int        exifOrientation ( QByteArrayView header );
+QString    exifCoordinates ( QByteArrayView header );
 QByteArray mergeExif ( const QByteArray& encoded, const QByteArray& exif, const QSize& size );
 
 } // namespace view

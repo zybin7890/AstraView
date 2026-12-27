@@ -4,9 +4,9 @@
 
 鼠标移到顶部显示菜单，移到底部显示控制栏。点图钉可固定工具栏。右键默认打开快捷菜单。按 F1 查找操作，按 F5 进入设置。
 
-## Windows 快捷键版
+## BandiView 快捷键布局
 
-按 F1 搜索当前绑定，按 F5 进入「键盘」编辑。此便携包附带仅含按键的 [BandiView 布局](../packaging/bandiview-keys.ini)。要在全新便携副本中使用，先将它复制为程序旁的 `Data/view.ini`。已有设置时请勿直接覆盖文件。
+按 F1 搜索当前绑定，按 F5 进入「键盘」编辑。Windows 便携包的 `Data/view.ini` 已包含这 50 项[按键设置](../packaging/bandiview-keys.ini)。已有个人设置时，请在键盘面板修改需要的按键，保留其他配置。Debian 包将同一份参考表放在 `/usr/share/doc/astraview/bandiview-keys.ini`，默认不更改键位。
 
 | 动作 | 按键 |
 | --- | --- |
@@ -22,6 +22,10 @@
 | 按显示比例复制图像、复制原文件 | Ctrl+Alt+C、Alt+C |
 | 文件、图片文件夹、分组菜单 | Alt+F、Alt+P、Alt+G |
 | 打开最新书签 | Ctrl+B |
+| 显示或隐藏窗口边框 | Shift+F5 |
+| 按显示比例另存图片 | Ctrl+Alt+S |
+| 查看照片位置，确认后在地图中打开 | Ctrl+Shift+G |
+| 永久删除本地图片，确认后不进回收站 | Shift+Del |
 
 Alt+P 打开图片文件夹菜单。仍可从菜单查看提示词。下表列出的标准键位在使用此布局时可能有不同绑定。
 
