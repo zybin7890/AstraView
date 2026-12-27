@@ -52,7 +52,7 @@ Windows 发行版可直接读取 HEIC、HEIF 和 HIF 中的 HEVC 静态主图。
 
 尺寸菜单中的“编辑预设…”可保存常用宽高。点击左栏“输出文件夹”可直接跳到保存位置。多份文件来自不同目录时，可选择分别保存到原图旁边或指定名称的子文件夹。同名文件自动编号，转换完成后可从列表选择要打开的输出目录。
 
-Windows 和 Debian 均可打开 JPEG XR（JXR、WDP、HDP）、DDS 和 BPG。DDS 读取首张主图，支持常见未压缩像素、BC1 至 BC5 和 BC7。动态 BPG 可以暂停和逐帧查看。具体范围见[格式说明](view/README.md)。
+Windows 和 Debian 均可打开 JPEG XR（JXR、WDP、HDP）、DDS 和 BPG。DDS 读取首张主图，支持常见未压缩像素、BC1 至 BC5、BC6H（无符号和有符号）和 BC7。动态 BPG 可以暂停和逐帧查看。具体范围见[格式说明](view/README.md)。
 
 <img src="docs/conversion.png" width="810" alt="六页混合格式 CBZ 转为六张 PNG 的完成画面">
 

@@ -63,8 +63,9 @@ QOI 图片支持浏览、缩略图、另存为和批量转换。按 Ctrl+T 选�
 
 ## 格式和隐私
 
-- Windows 发行版支持 JPEG XR（.jxr、.wdp、.hdp）、DDS、BPG、JPEG XL、JPEG 2000、PCX 和 OpenEXR，可从磁盘或压缩包读取。BPG 和 JPEG XL 可逐帧查看。DDS 显示首张主图，支持常见未压缩像素及 BC1 至 BC5 和 BC7 纹理。上述扩展解码器只读，另存为时请选择 PNG 等输出格式。
-- Debian 版读取 JPEG XR（.jxr、.wdp、.hdp，常规整数 RGB、灰度及透明图）、DDS 主图（常见未压缩像素、BC1 至 BC5、BC7），支持 BPG 静态图、动画和压缩包内逐帧查看。自动转换保存为 PNG，动画取首帧。JPEG XR 和 DDS 文件最大 256 MiB，BPG 最大 64 MiB、单边不超过 16384 像素、总像素不超过 20 × 1024 × 1024，动画最多 4096 帧。
+- Windows 发行版支持 JPEG XR（.jxr、.wdp、.hdp）、DDS、BPG、JPEG XL、JPEG 2000、PCX 和 OpenEXR，可从磁盘或压缩包读取。BPG 和 JPEG XL 可逐帧查看。DDS 显示首张主图，支持常见未压缩像素及 BC1 至 BC5、BC6H 和 BC7 纹理。上述扩展解码器只读，另存为时请选择 PNG 等输出格式。
+- Debian 版读取 JPEG XR（.jxr、.wdp、.hdp，常规整数 RGB、灰度及透明图）、DDS 主图（常见未压缩像素、BC1 至 BC5、BC6H、BC7），支持 BPG 静态图、动画和压缩包内逐帧查看。自动转换保存为 PNG，动画取首帧。JPEG XR 和 DDS 文件最大 256 MiB，BPG 最大 64 MiB、单边不超过 16384 像素、总像素不超过 20 × 1024 × 1024，动画最多 4096 帧。
+- DDS 的 BC6H 支持 UF16、SF16，未指定类型时按 UF16 解读。假定线性 sRGB，1.0 对应 203 nits。Qt 6.8 及以上保留半精度源图，浏览、缩略图和转换使用 SDR 色调映射。按 Alt+H 可调曝光和参考白。
 - EXR 读取可显示的平面 RGB 或灰度图像，输出 16 位 SDR。暂不支持深度合成和 EXR 原生 HDR 输出。BPG 不应用 EXIF 方向。
 
 - 设置里的“格式关联”列出本机插件声明的读取和导出格式。Windows 发行版内置 HEIC、HEIF、HIF 的 HEVC 静态主图解码器，可查看旋转和镜像照片，支持读取 Exif 和色彩配置。暂不处理实况视频、景深或增益图合成。未带 libheif 的构建可使用本机 WIC。AVIF 可使用构建时集成的 libavif 或系统解码器。Debian 包使用 Qt 图像插件和 KImageFormats。

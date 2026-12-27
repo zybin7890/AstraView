@@ -1,7 +1,7 @@
 if(NOT WIN32)
     return()
 endif()
-add_library(AstraImageFormats MODULE wic.cpp dds.cpp dds.h bc7.cpp formats.json)
+add_library(AstraImageFormats MODULE wic.cpp dds.cpp dds.h bptc.h bc6.cpp bc7.cpp formats.json)
 target_link_libraries(AstraImageFormats PRIVATE Qt6::Core Qt6::Gui windowscodecs ole32 uuid)
 set_target_properties(AstraImageFormats PROPERTIES
     AUTOMOC ON PREFIX "" qt_no_entrypoint TRUE

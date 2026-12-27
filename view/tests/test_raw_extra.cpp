@@ -606,7 +606,9 @@ private slots:
             QDir ().mkpath ( shots );
             auto* list = dialog.findChild<QTreeWidget*> ();
             QVERIFY ( list );
-            list->setCurrentItem ( list->topLevelItem ( 1 ) );
+            const auto rgbRows = list->findItems ( "rgb.dng", Qt::MatchExactly );
+            QCOMPARE ( rgbRows.size (), 1 );
+            list->setCurrentItem ( rgbRows.first () );
             auto* preview = dialog.findChild<QWidget*> ( "convertPreview" );
             QVERIFY ( preview );
             QTRY_VERIFY_WITH_TIMEOUT ( preview->accessibleDescription ().contains ( "raw-rgb.tif" ), 5000 );

@@ -10,6 +10,11 @@ public:
     QSize parse ( QByteArrayView bytes );
     bool  read ( QByteArrayView bytes, QImage& image ) const;
 
+    bool isBc6 () const
+    {
+        return layout == BC6U || layout == BC6S;
+    }
+
 private:
     enum Layout
     {
@@ -22,6 +27,8 @@ private:
         BC3,
         BC4,
         BC5,
+        BC6U,
+        BC6S,
         BC7
     };
     struct Channel
@@ -38,6 +45,7 @@ private:
     bool    masks ( quint32 bits, quint32 red, quint32 green, quint32 blue, quint32 alpha );
     bool    dxgi ( quint32 format );
     QRgb    finish ( QRgb pixel ) const;
+    void    bc6 ( const uchar* src, quint16* pixels ) const;
     void    bc7 ( const uchar* src, QRgb* pixels ) const;
     void    block ( const uchar* src, QRgb* pixels ) const;
 };

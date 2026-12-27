@@ -118,6 +118,8 @@ Rgb mapSdr ( Rgb v, float y, float scale )
 } // namespace
 bool supported ( const QImage& encoded )
 {
+    if ( encoded.format () == QImage::Format_RGBX16FPx4 )
+        return encoded.colorSpace () == QColorSpace::SRgbLinear && !encoded.text ( "DdsBc6h" ).isEmpty ();
     if ( encoded.format () != QImage::Format_RGBA64 )
         return false;
     auto tf = encoded.colorSpace ().transferFunction ();
@@ -125,6 +127,8 @@ bool supported ( const QImage& encoded )
 }
 QString description ( const QImage& encoded )
 {
+    if ( encoded.format () == QImage::Format_RGBX16FPx4 )
+        return QString ( "BC6H %1 · 线性 sRGB（推定）" ).arg ( encoded.text ( "DdsBc6h" ) );
     auto       cs    = encoded.colorSpace ();
     const auto space = cs.primaries () == Primaries::Bt2020   ? "BT.2020"
                      : cs.primaries () == Primaries::DciP3D65 ? "P3-D65"
@@ -159,8 +163,43 @@ QImage convert ( const QImage& encoded, Mapping options, Output target, const st
     {
         if ( cancel && cancel->load ( std::memory_order_relaxed ) )
             return {};
-        auto in  = reinterpret_cast<const QRgba64*> ( encoded.constScanLine ( y ) );
         auto row = image.scanLine ( y );
+        if ( encoded.format () == QImage::Format_RGBX16FPx4 )
+        {
+            // DDS has no absolute light level. Treat scene-linear 1.0 as 203 nits.
+            // Preserve signed values in the source and scRGB, not in the SDR luminance.
+            constexpr float diffuse = 203.f;
+            const auto*     in      = reinterpret_cast<const qfloat16*> ( encoded.constScanLine ( y ) );
+            for ( int x = 0; x < encoded.width (); ++x, in += 4 )
+            {
+                if ( native )
+                {
+                    auto* dest = reinterpret_cast<qfloat16*> ( row ) + 4 * x;
+                    for ( int c = 0; c < 3; ++c )
+                        dest[ c ] = qfloat16 (
+                            std::clamp ( float ( in[ c ] ) * ( exposure * diffuse / 80.f ), -65504.f, 65504.f )
+                        );
+                    dest[ 3 ] = qfloat16 ( 1.f );
+                }
+                else
+                {
+                    const Rgb v{
+                        std::max ( 0.f, float ( in[ 0 ] ) ),
+                        std::max ( 0.f, float ( in[ 1 ] ) ),
+                        std::max ( 0.f, float ( in[ 2 ] ) )
+                    };
+                    const auto m                            = mapSdr ( v, luminance ( v ), scale * diffuse );
+                    reinterpret_cast<QRgba64*> ( row )[ x ] = QRgba64::fromRgba64 (
+                        tables.encode ( m.r ),
+                        tables.encode ( m.g ),
+                        tables.encode ( m.b ),
+                        65535
+                    );
+                }
+            }
+            continue;
+        }
+        auto in = reinterpret_cast<const QRgba64*> ( encoded.constScanLine ( y ) );
         for ( int x = 0; x < encoded.width (); ++x )
         {
             const auto pixel = in[ x ];

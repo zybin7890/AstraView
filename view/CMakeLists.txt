@@ -33,7 +33,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     endif()
     set(bpg_dir "${CMAKE_CURRENT_SOURCE_DIR}/../codecs/bpg")
     add_library(astra_view_linux_rasters STATIC
-        ../codecs/dds.cpp ../codecs/dds.h ../codecs/bc7.cpp
+        ../codecs/dds.cpp ../codecs/dds.h ../codecs/bptc.h ../codecs/bc6.cpp ../codecs/bc7.cpp
         ../codecs/raw/nativeraw.cpp ../codecs/raw/nativeraw.h
         ../codecs/raw/dng.cpp ../codecs/raw/dng.h
         ${bpg_dir}/bpg.cpp ${bpg_dir}/bpg.json ${bpg_dir}/bpgfile.cpp ${bpg_dir}/decoder.cpp
@@ -75,6 +75,15 @@ add_executable(AstraView WIN32 main.cpp)
 target_compile_definitions(AstraView PRIVATE ASTRA_VIEW_VERSION="${PROJECT_VERSION}")
 target_link_libraries(AstraView PRIVATE astra_view_ui Qt6::Network)
 if(BUILD_TESTING)
+    if(Qt6_VERSION VERSION_GREATER_EQUAL 6.8 AND (WIN32 OR TARGET astra_view_linux_rasters))
+        add_executable(astra_view_bc6_test tests/test_bc6.cpp)
+        target_link_libraries(astra_view_bc6_test PRIVATE astra_view_engine Qt6::Test)
+        if(WIN32)
+            add_dependencies(astra_view_bc6_test AstraImageFormats)
+        endif()
+        add_test(NAME view_bc6 COMMAND astra_view_bc6_test)
+        set_tests_properties(view_bc6 PROPERTIES TIMEOUT 90)
+    endif()
     if(TARGET astra_view_linux_rasters)
         add_executable(astra_view_bpg_test ${bpg_dir}/tests.cpp)
         target_compile_definitions(astra_view_bpg_test PRIVATE

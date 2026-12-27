@@ -37,7 +37,7 @@ sudo apt install build-essential cmake ninja-build qt6-base-dev qt6-base-dev-too
 bash packaging/debian.sh
 ```
 
-BPG 需要安全更新源提供的 libde265-dev 1.1.3 或更新版本。JPEG XR 需要 libjxr-dev 1.2 或更新版本。相机 RAW 需要 libraw-dev 0.21.4 或更新版本，使用 pkg-config 的 libraw_r 模块和 libraw23t64 提供的线程安全动态库。DNG 瓦片解码使用 libjxl-dev 0.11 或更新版本。Debian 构建不需要配置 ASTRA_RAW_PREFIX。
+BPG 需要安全更新源提供的 libde265-dev 1.1.3 或更新版本。JPEG XR 需要 libjxr-dev 1.2 或更新版本。相机 RAW 需要 libraw-dev 0.21.4 或更新版本，使用 pkg-config 的 libraw_r 模块和 libraw23t64 提供的线程安全动态库。DNG 的 JPEG XL 瓦片使用 libjxl-dev 0.11 或更新版本。浮点 Deflate 瓦片使用已有的 zlib1g-dev 解压，不依赖系统 LibRaw 的压缩选项。Debian 构建不需要配置 ASTRA_RAW_PREFIX。
 
 `view_raw_extra` 会在临时目录生成浮点 TIFF 验证原值读写。可选的扩展测试使用 `ASTRA_RAW_TEST_GENERATED` 指定合成 DNG 样本目录。真实机型、压缩变体与 Adobe DNG 样本目录分别由 `ASTRA_RAW_TEST_CARDS`、`ASTRA_RAW_TEST_VARIANTS` 和 `ASTRA_RAW_TEST_ADOBE` 指定。文件名与校验值见 [test_raw_extra.cpp](view/tests/test_raw_extra.cpp)。未设置时跳过对应外部样本，测试不会联网下载文件。
 

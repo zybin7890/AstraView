@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <bit>
+#include <cstring>
 #include <QColorSpace>
 #include <QImageIOHandler>
 #include <QtEndian>
@@ -45,6 +46,9 @@ enum : quint32
     DXGI_FORMAT_B8G8R8X8_UNORM      = 88,
     DXGI_FORMAT_B8G8R8A8_UNORM_SRGB = 91,
     DXGI_FORMAT_B8G8R8X8_UNORM_SRGB = 93,
+    DXGI_FORMAT_BC6H_TYPELESS       = 94,
+    DXGI_FORMAT_BC6H_UF16           = 95,
+    DXGI_FORMAT_BC6H_SF16           = 96,
     DXGI_FORMAT_BC7_TYPELESS        = 97,
     DXGI_FORMAT_BC7_UNORM           = 98,
     DXGI_FORMAT_BC7_UNORM_SRGB      = 99,
@@ -153,6 +157,11 @@ bool Dds::dxgi ( quint32 type )
     case DXGI_FORMAT_BC5_SNORM:
         layout = BC5;
         snorm  = type == DXGI_FORMAT_BC5_SNORM;
+        return true;
+    case DXGI_FORMAT_BC6H_TYPELESS: // Assume unsigned for a surface without a typed view.
+    case DXGI_FORMAT_BC6H_UF16:
+    case DXGI_FORMAT_BC6H_SF16:
+        layout = type == DXGI_FORMAT_BC6H_SF16 ? BC6S : BC6U;
         return true;
     case DXGI_FORMAT_BC7_TYPELESS:
     case DXGI_FORMAT_BC7_UNORM:
@@ -359,9 +368,31 @@ void Dds::block ( const uchar* src, QRgb* pixels ) const
 
 bool Dds::read ( QByteArrayView bytes, QImage& image ) const
 {
-    if ( !QImageIOHandler::allocateImage ( size, QImage::Format_ARGB32, &image ) )
+    const auto format = isBc6 () ? QImage::Format_RGBX16FPx4 : QImage::Format_ARGB32;
+    if ( !QImageIOHandler::allocateImage ( size, format, &image ) )
         return false;
     const auto base = reinterpret_cast<const uchar*> ( bytes.data () + offset );
+    if ( isBc6 () )
+    {
+        quint16 pixels[ 16 * 4 ];
+        for ( int y = 0; y < size.height (); y += 4 )
+        {
+            auto src = base + ( y / 4 ) * stride;
+            for ( int x = 0; x < size.width (); x += 4, src += unit )
+            {
+                bc6 ( src, pixels );
+                for ( int j = 0; j < qMin ( 4, size.height () - y ); ++j )
+                    std::memcpy (
+                        image.scanLine ( y + j ) + 8 * x,
+                        pixels + 16 * j,
+                        8 * qMin ( 4, size.width () - x )
+                    );
+            }
+        }
+        image.setColorSpace ( QColorSpace::SRgbLinear );
+        image.setText ( "DdsBc6h", layout == BC6S ? "SF16" : "UF16" );
+        return true;
+    }
     if ( layout >= BC1 )
     {
         QRgb pixels[ 16 ];

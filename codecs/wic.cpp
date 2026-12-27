@@ -476,7 +476,9 @@ public:
         if ( s.dds )
         {
             const auto limit = QImageReader::allocationLimit ();
-            if ( limit > 0 && qint64 ( target.width () ) * target.height () * 4 > qint64 ( limit ) * 1024 * 1024 )
+            if ( limit > 0
+                 && qint64 ( target.width () ) * target.height () * ( s.dds->isBc6 () ? 8 : 4 )
+                        > qint64 ( limit ) * 1024 * 1024 )
                 return false;
             if ( !s.dds->read ( s.data, out ) )
                 return false;

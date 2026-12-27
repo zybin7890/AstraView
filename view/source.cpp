@@ -515,6 +515,27 @@ static void normalizeColor ( Photo& out, bool manageColor )
             out.image = std::move ( srgb );
     }
 }
+#ifdef ASTRA_VIEW_GAINMAP
+static Photo displayHdr ( Photo out, int thumbSide, const Cancel& cancel )
+{
+    auto encoded = std::move ( out.image );
+    encoded.setDevicePixelRatio ( 1.0 );
+    out.image = hdr::convert ( encoded, out.mapping, hdr::Output::Sdr, cancel.get () );
+    if ( out.image.isNull () )
+    {
+        out.error = cancelled ( cancel ) ? "已取消" : "无法为 HDR 图片分配显示内存。";
+        return out;
+    }
+    if ( !thumbSide )
+    {
+        out.profile = hdr::description ( encoded );
+        out.meta.emplaceBack ( "HDR 输入", out.profile );
+        out.meta.emplaceBack ( "显示转换", "SDR · sRGB" );
+        out.hdrSource = std::move ( encoded );
+    }
+    return out;
+}
+#endif
 static Photo loadPhoto (
     const Entry&  entry,
     bool          manageColor,
@@ -634,7 +655,7 @@ static Photo loadPhoto (
     }
 #ifdef Q_OS_LINUX
     // KImageFormats also advertises DDS, but may truncate RGB565 or reject
-    // BC7. Use one decoder for ordinary files and in-memory archive members.
+    // BC6H/BC7. Use one decoder for ordinary files and in-memory archive members.
     if ( signature.startsWith ( "DDS " ) )
     {
         out.format          = "DDS";
@@ -655,6 +676,10 @@ static Photo loadPhoto (
         }
         if ( thumbSide > 0 && qMax ( out.image.width (), out.image.height () ) > thumbSide )
             out.image = out.image.scaled ( thumbSide, thumbSide, Qt::KeepAspectRatio, Qt::SmoothTransformation );
+#ifdef ASTRA_VIEW_GAINMAP
+        if ( dds.isBc6 () )
+            return displayHdr ( std::move ( out ), thumbSide, cancel );
+#endif
         normalizeColor ( out, manageColor );
         return out;
     }
@@ -893,26 +918,11 @@ static Photo loadPhoto (
     }
 #ifdef ASTRA_VIEW_HDR
     if ( out.format == "AVIF" && hdr::supported ( out.image ) )
-    {
-        auto encoded = std::move ( out.image );
-        encoded.setDevicePixelRatio ( 1.0 );
-        out.image = hdr::convert ( encoded, out.mapping, hdr::Output::Sdr, cancel.get () );
-        if ( out.image.isNull () )
-        {
-            out.error = cancelled ( cancel ) ? "已取消" : "无法为 HDR 图片分配显示内存。";
-            return out;
-        }
-        if ( !thumbSide )
-        {
-            out.profile = hdr::description ( encoded );
-            out.meta.emplaceBack ( "HDR 输入", out.profile );
-            out.meta.emplaceBack ( "显示转换", "SDR · sRGB" );
-            out.hdrSource = std::move ( encoded );
-        }
-        return out;
-    }
+        return displayHdr ( std::move ( out ), thumbSide, cancel );
 #endif
 #ifdef ASTRA_VIEW_GAINMAP
+    if ( out.format == "DDS" && hdr::supported ( out.image ) )
+        return displayHdr ( std::move ( out ), thumbSide, cancel );
     if ( rotateBase )
     {
         out.image = out.image.transformed ( gainTransform );
