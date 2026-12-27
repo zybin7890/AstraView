@@ -550,11 +550,11 @@ void darkTitleBar ( QWidget* w )
 Switch::Switch ( bool value, QWidget* owner )
     : QCheckBox ( owner )
     , position ( value ? 1. : 0. )
+    , slide ( new QVariantAnimation ( this ) )
 {
     setCursor ( Qt::PointingHandCursor );
     setFixedSize ( 36, 20 );
     setChecked ( value );
-    auto slide = new QVariantAnimation ( this );
     slide->setDuration ( 115 );
     slide->setEasingCurve ( QEasingCurve::OutCubic );
     connect (
@@ -571,7 +571,7 @@ Switch::Switch ( bool value, QWidget* owner )
         this,
         &QCheckBox::toggled,
         this,
-        [ this, slide ] ( bool checked )
+        [ this ] ( bool checked )
         {
             slide->stop ();
             const auto target = checked ? 1. : 0.;
@@ -586,6 +586,18 @@ Switch::Switch ( bool value, QWidget* owner )
             slide->start ();
         }
     );
+}
+void Switch::checkStateSet ()
+{
+    QCheckBox::checkStateSet ();
+    // A silent change (for example, an HDR monitor update) bypasses toggled().
+    // Stop any previous transition before synchronizing the thumb.
+    if ( signalsBlocked () )
+    {
+        slide->stop ();
+        position = isChecked () ? 1. : 0.;
+        update ();
+    }
 }
 void Switch::paintEvent ( QPaintEvent* )
 {

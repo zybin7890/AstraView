@@ -11,6 +11,7 @@
 
 class QLabel;
 class QPainter;
+class QVariantAnimation;
 
 namespace view
 {
@@ -85,13 +86,15 @@ void         darkTitleBar ( QWidget* );
 Secret       passwordPrompt ( QWidget*, const QString& archive, bool retry );
 class Switch final : public QCheckBox
 {
-    qreal position;
+    qreal              position;
+    QVariantAnimation* slide;
 
 public:
     explicit Switch ( bool value, QWidget* owner = nullptr );
     void paintEvent ( QPaintEvent* ) override;
 
 protected:
+    void checkStateSet () override;
     bool hitButton ( const QPoint& p ) const override
     {
         return rect ().contains ( p );

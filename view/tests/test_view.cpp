@@ -31,6 +31,7 @@
 #include <QRandomGenerator>
 #include <QScreen>
 #include <QScrollArea>
+#include <QSignalBlocker>
 #include <QSignalSpy>
 #include <QSlider>
 #include <QSpinBox>
@@ -1256,6 +1257,43 @@ private slots:
         w.motion ( { 246, w.strip->y () - 9 } );
         QVERIFY ( w.bottom->isVisible () );
         w.close ();
+    }
+    void switchPosition ()
+    {
+        Switch control ( false );
+        control.show ();
+        QVERIFY ( QTest::qWaitForWindowExposed ( &control ) );
+        QSignalSpy changes ( &control, &QCheckBox::toggled );
+        auto       thumbAt = [ & ] ( bool right )
+        {
+            const auto image = control.grab ().toImage ();
+            auto       white = [ & ] ( int x )
+            {
+                const auto dpr = image.devicePixelRatio ();
+                return image.pixelColor ( qRound ( x * dpr ), qRound ( 10 * dpr ) ) == QColor ( Qt::white );
+            };
+            return white ( 26 ) == right && white ( 10 ) != right;
+        };
+        auto silently = [ & ] ( bool value )
+        {
+            const QSignalBlocker guard ( &control );
+            control.setChecked ( value );
+        };
+        QVERIFY ( thumbAt ( false ) );
+        silently ( true );
+        QVERIFY ( thumbAt ( true ) );
+        QCOMPARE ( changes.count (), 0 );
+        QTest::mouseClick ( &control, Qt::LeftButton );
+        QVERIFY ( !control.isChecked () );
+        QTest::qWait ( 35 );
+        silently ( true );
+        QVERIFY ( thumbAt ( true ) );
+        QTest::qWait ( 140 );
+        QVERIFY ( thumbAt ( true ) );
+        QCOMPARE ( changes.count (), 1 );
+        QTest::mouseClick ( &control, Qt::LeftButton );
+        QTRY_VERIFY ( thumbAt ( false ) );
+        QCOMPARE ( changes.count (), 2 );
     }
     void settingsRows ()
     {
