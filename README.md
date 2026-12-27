@@ -63,7 +63,7 @@ Windows 11 x64 可选当前用户安装包或便携 ZIP。便携版请完整解�
 Debian 13 amd64 下载 DEB 后，在下载目录运行以下命令。
 
 ```sh
-sudo apt install ./astraview_1.10.0_amd64.deb
+sudo apt install ./astraview_1.11.0_amd64.deb
 ```
 
 请启用 Debian 13 安全更新源。BPG 解码使用系统的 libde265-0 1.1.3-0+deb13u1 或更新版本，JPEG XR 使用 libjxr0t64，相机 RAW 使用 libraw23t64 0.21.4-2+deb13u1 或更新版本。
