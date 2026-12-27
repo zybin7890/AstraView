@@ -262,7 +262,7 @@ Matrix linearMatrix ( const QColorSpace& src, const QColorSpace& dst )
     const auto b = t.map ( QRgbaFloat32{ 0, 0, 1, 1 } );
     return { { { r.r, g.r, b.r }, { r.g, g.g, b.g }, { r.b, g.b, b.b } } };
 }
-// Apple's auxiliary JPEG is Rec.709 encoded. Resize the codes first,
+// Apple's auxiliary image is Rec.709 encoded. Resize the codes first,
 // then invert the transfer function and interpolate a *linear* gain.
 float appleMultiplier ( float code, float range )
 {

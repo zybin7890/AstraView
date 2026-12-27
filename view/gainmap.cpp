@@ -164,7 +164,8 @@ bool fromApple ( QByteArrayView data, QByteArrayView exif, GainMap& map )
             return &ratio;
         return nullptr;
     };
-    // Require the role and version on the same RDF description.
+    // JPEG carries the role and version in one RDF description. HEIC has
+    // already identified the role via auxC, but a conflicting XMP is invalid.
     while ( !xml.atEnd () )
     {
         const auto token = xml.readNext ();
@@ -193,10 +194,11 @@ bool fromApple ( QByteArrayView data, QByteArrayView exif, GainMap& map )
             else
                 xml.skipCurrentElement ();
         }
-        if ( version.isEmpty () != type.isEmpty () || ( version.isEmpty () && !ratio.isEmpty () ) )
+        if ( version.isEmpty () && ( !type.isEmpty () || !ratio.isEmpty () ) )
             return false;
     }
-    if ( xml.hasError () || type != "urn:com:apple:photo:2020:aux:hdrgainmap" )
+    if ( xml.hasError () || ( !map.heic && type.isEmpty () )
+         || ( !type.isEmpty () && type != "urn:com:apple:photo:2020:aux:hdrgainmap" ) )
         return false;
     if ( version == "131072" )
     {
@@ -489,6 +491,32 @@ bool rgbSpace ( const QColorSpace& space )
         && space.transferFunction () != Transfer::St2084 && space.transferFunction () != Transfer::Hlg;
 }
 } // namespace
+
+#ifdef ASTRA_VIEW_HEIF_GAIN
+GainMap heifMetadata ( QByteArrayView xmp, QByteArrayView exif )
+{
+    GainMap map;
+    map.heic = true;
+    if ( !fromApple ( xmp, exif, map ) || !validMetadata ( map ) )
+        return {};
+    return map;
+}
+
+void attachHeifSamples ( GainMap& map, QImage samples, const QImage& base, const QTransform& orientation )
+{
+    if ( !orientation.isIdentity () )
+        samples = samples.transformed ( orientation );
+    if ( samples.isNull () || samples.format () != QImage::Format_Grayscale8
+         || qAbs ( 2LL * samples.width () - base.width () ) > 1 || qAbs ( 2LL * samples.height () - base.height () ) > 1
+         || ( base.colorSpace ().isValid () && !rgbSpace ( base.colorSpace () ) ) )
+    {
+        map = {};
+        return;
+    }
+    map.base    = base;
+    map.samples = std::move ( samples );
+}
+#endif
 
 GainMap readGainMap (
     QIODevice&              device,

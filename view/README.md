@@ -68,7 +68,7 @@ QOI 图片支持浏览、缩略图、另存为和批量转换。按 Ctrl+T 选�
 - DDS 的 BC6H 支持 UF16、SF16，未指定类型时按 UF16 解读。假定线性 sRGB，1.0 对应 203 nits。Qt 6.8 及以上保留半精度源图，浏览、缩略图和转换使用 SDR 色调映射。按 Alt+H 可调曝光和参考白。
 - EXR 读取可显示的平面 RGB 或灰度图像，输出 16 位 SDR。暂不支持深度合成和 EXR 原生 HDR 输出。BPG 不应用 EXIF 方向。
 
-- 设置里的“格式关联”列出本机插件声明的读取和导出格式。Windows 发行版内置 HEIC、HEIF、HIF 的 HEVC 静态主图解码器，可查看旋转和镜像照片，支持读取 Exif 和色彩配置。暂不处理实况视频、景深或增益图合成。未带 libheif 的构建可使用本机 WIC。AVIF 可使用构建时集成的 libavif 或系统解码器。Debian 包使用 Qt 图像插件和 KImageFormats。
+- 设置里的“格式关联”列出本机插件声明的读取和导出格式。Windows 和 Debian 13 发行版通过 libheif 读取 HEIC、HEIF、HIF 中的 HEVC 静态主图，可查看旋转和镜像照片，支持读取 Exif 和色彩配置。暂不处理实况视频或景深。未集成 libheif 时，Windows 可使用本机 WIC，Linux 依赖系统 Qt 插件。AVIF 可使用构建时集成的 libavif 或系统解码器。Debian 包使用 Qt 图像插件和 KImageFormats。
 - Windows 和 Debian 都可查看相机 RAW 文件和压缩包里的照片。原图按相机白平衡解码，缩略图优先使用尺寸合适的相机预览。按 F5，在“图像处理”中可关闭自动旋转。批量转换也能按原始传感器方向导出。
 - Windows 发行版使用 LibRaw 0.22.3，必要时尝试本机 WIC。Debian 13 使用系统 LibRaw 的线程安全动态库，遇到未识别格式时再尝试 Qt 插件。单张 RAW 文件上限为 256 MiB，压缩包内单张上限为 192 MiB。已用自制 DNG 样本验证，具体机型和拍摄模式的支持取决于解码器。
 - Windows 发行版可播放动态 AVIF。按 P 暂停或继续播放，用逗号、句号前后逐帧查看。缩略图显示第一帧。Debian 的格式和动画支持取决于已安装的图像插件。
@@ -76,7 +76,8 @@ QOI 图片支持浏览、缩略图、另存为和批量转换。按 Ctrl+T 选�
 - Windows 和 Debian 13 的 Qt 6.8 及以上版本支持 [Ultra HDR JPEG](https://developer.android.com/media/platform/hdr-image-format)。平时浏览、缩略图和批量转换使用原始 SDR 底图。按 Alt+H 可合成增益图，切换“合成增益图”对照底图，调节曝光和参考白。应用后可另存为 SDR 图片。恢复默认会回到底图，不会改写原文件。
 - 支持以 SDR 为底图的单通道和 RGB 增益图，按 ISO 21496-1 或 Adobe XMP 元数据合成。识别 MPF 或 GContainer 目录。主图和附图各检查开头 512 KiB，主图不超过 64 × 1024 × 1024 像素，附图不超过 32 × 1024 × 1024 像素和 64 MiB。超限、元数据无效或反向 HDR 底图不进行合成。
 - [Apple HDR JPEG](https://developer.apple.com/documentation/appkit/applying-apple-hdr-effect-to-your-photos) 读取 MPF 中明确标记为 HDR 增益图的 8 位灰度 JPEG。版本 65536 需有 Apple MakerNote 的 33 和 48 两个字段，版本 131072 读取 XMP 的 HDRGainMapHeadroom。按 Rec.709 还原增益，并在线性 RGB 中合成。缺少可靠参数时只显示底图。
-- 当前屏幕已开启 Windows HDR 时，Alt+H 窗口提供 scRGB 原生预览。JPEG 合成会参考显示器峰值和系统 SDR 白点。主窗口和 Debian 预览使用 SDR。程序不会更改系统显示设置。暂不合成 AVIF 或 HEIF 的增益图。其他图片仍可用 Alt+H 查看显示器和图片信息。
+- Windows 和 Debian 13 发行版也能从磁盘和压缩包读取 Apple HDR HEIC。主图须为无透明度的 SDR 图片，增益图需由容器明确关联并标识为 Apple HDRGainMap，8 位单通道，宽高各为主图一半。按辅助图自己的 XMP 版本读取上述亮度参数。自动旋转同时作用于两张图。方向冲突、复杂裁切、多个增益图或参数缺失时保留静态底图。此功能只读，未集成 libheif 的构建不合成 HEIC 增益图。
+- 当前屏幕已开启 Windows HDR 时，Alt+H 窗口提供 scRGB 原生预览。增益图合成会参考显示器峰值和系统 SDR 白点。主窗口和 Debian 预览使用 SDR。程序不会更改系统显示设置。暂不合成 AVIF 的增益图。其他图片仍可用 Alt+H 查看显示器和图片信息。
 - PSD、PSB 读取文件中保留的合成图，支持常用 8 位和 16 位通道。CLIP 读取文件内嵌的画布预览。布局和效果以保存时写入的合成图或预览为准。程序不编辑图层。支持多页的 TIFF 可用底部页码滑块翻页。
 - 压缩包交给 7-Zip 只读处理。Windows 优先使用程序目录里的 7z.exe 和 7z.dll，Linux 使用 7zz 或 7z。可浏览 ZIP、7Z、RAR、TAR 和对应的 CBZ、CB7、CBR、CBT。单个包内图片上限为 192 MiB。直接浏览时，包内文件通过内存管道传输。
 - Debian 13 的 7zip 默认构建不含完整 RAR 解码支持。遇到压缩过的 RAR 或 CBR 时，可能需要系统另行提供 7zip-rar。
@@ -87,4 +88,4 @@ QOI 图片支持浏览、缩略图、另存为和批量转换。按 Ctrl+T 选�
 
 需要 Qt 6 的 Core、Gui、Widgets、Network、Concurrent、PrintSupport，以及 zlib。运行测试另需 Qt Test。Windows 优先链接静态 zlib。APNG 和 QOI 读取模块静态链接到程序中，无需单独安装插件。APNG 帧使用 Qt 的标准 PNG 解码器。CLIP 预览使用系统 SQLite 的内存数据库接口。
 
-在 Debian 13 amd64 上，构建环境需有 CMake、Ninja、GCC、Qt 6 开发包、zlib 开发包、`pkg-config`、`libjxr-dev`（1.2 或更新）、`libraw-dev`（0.21.4 或更新）和安全更新仓库提供的 `libde265-dev`（1.1.3 或更新）。相机 RAW 动态链接 `libraw23t64` 中的 `libraw_r.so.23`。BPG 解码动态链接系统的 `libde265-0`，需要提供解码资源限制接口。测试与打包另需 dpkg-dev、desktop-file-utils、shared-mime-info、7zip、libsqlite3-0 以及 Qt 的平台和图像插件。在含有 packaging 目录的项目根目录运行 `bash packaging/debian.sh`，通过构建和测试后，软件包及 SHA256 校验文件会写入 dist 目录。安装后的命令为 `astraview`。
+在 Debian 13 amd64 上，构建环境需有 CMake、Ninja、GCC、Qt 6 开发包、zlib 开发包、`pkg-config`、`libjxr-dev`（1.2 或更新）、`libraw-dev`（0.21.4 或更新）、`libjxl-dev`（0.11 或更新）、`libheif-dev` 和 `libheif-plugin-libde265`（1.23.4 或更新）及安全更新仓库提供的 `libde265-dev`（1.1.3 或更新）。相机 RAW 动态链接 `libraw23t64` 中的 `libraw_r.so.23`。BPG 解码动态链接系统的 `libde265-0`，需要提供解码资源限制接口。测试与打包另需 dpkg-dev、desktop-file-utils、shared-mime-info、7zip、libsqlite3-0 以及 Qt 的平台和图像插件。在含有 packaging 目录的项目根目录运行 `bash packaging/debian.sh`，通过构建和测试后，软件包及 SHA256 校验文件会写入 dist 目录。安装后的命令为 `astraview`。

@@ -198,7 +198,7 @@ class Editor final : public QDialog
             );
             if ( !processing () )
             {
-                message->setText ( "当前显示 JPEG 原始底图。\n开启增益图可还原高光并调节曝光。" );
+                message->setText ( "当前显示原始 SDR 底图。\n开启增益图可还原高光并调节曝光。" );
                 render ( false );
                 return;
             }

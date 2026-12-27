@@ -33,11 +33,13 @@ ctest --test-dir build --no-tests=error --output-on-failure
 ## Debian 13 amd64
 
 ```sh
-sudo apt install build-essential cmake ninja-build qt6-base-dev qt6-base-dev-tools qt6-qpa-plugins dpkg-dev desktop-file-utils pkg-config shared-mime-info libjxr-dev libraw-dev libjxl-dev libde265-dev 7zip zlib1g-dev libsqlite3-0 qt6-image-formats-plugins kimageformat6-plugins libqt6svg6
+sudo apt install build-essential cmake ninja-build qt6-base-dev qt6-base-dev-tools qt6-qpa-plugins dpkg-dev desktop-file-utils pkg-config shared-mime-info libjxr-dev libraw-dev libjxl-dev libde265-dev libheif-dev libheif-plugin-libde265 7zip zlib1g-dev libsqlite3-0 qt6-image-formats-plugins kimageformat6-plugins libqt6svg6
 bash packaging/debian.sh
 ```
 
 BPG 需要安全更新源提供的 libde265-dev 1.1.3 或更新版本。JPEG XR 需要 libjxr-dev 1.2 或更新版本。相机 RAW 需要 libraw-dev 0.21.4 或更新版本，使用 pkg-config 的 libraw_r 模块和 libraw23t64 提供的线程安全动态库。DNG 的 JPEG XL 瓦片使用 libjxl-dev 0.11 或更新版本。浮点 Deflate 瓦片使用已有的 zlib1g-dev 解压，不依赖系统 LibRaw 的压缩选项。Debian 构建不需要配置 ASTRA_RAW_PREFIX。
+
+Debian 包在 Qt 6.8 及以上使用系统 libheif 1.23.4 或更新版本。打包时须安装 libheif-dev 和 libheif-plugin-libde265。普通 CMake 构建如果缺少兼容头文件或动态库，仍可通过已安装的 Qt 插件读取静态 HEIF，无法合成 Apple HEIC 增益图。
 
 `view_raw_extra` 会在临时目录生成浮点 TIFF 验证原值读写。可选的扩展测试使用 `ASTRA_RAW_TEST_GENERATED` 指定合成 DNG 样本目录。真实机型、压缩变体与 Adobe DNG 样本目录分别由 `ASTRA_RAW_TEST_CARDS`、`ASTRA_RAW_TEST_VARIANTS` 和 `ASTRA_RAW_TEST_ADOBE` 指定。文件名与校验值见 [test_raw_extra.cpp](view/tests/test_raw_extra.cpp)。未设置时跳过对应外部样本，测试不会联网下载文件。
 
@@ -47,7 +49,7 @@ BPG 需要安全更新源提供的 libde265-dev 1.1.3 或更新版本。JPEG XR 
 
 `ASTRA_RAW_PREFIX` 指向 LibRaw 0.22.3 的头文件和动态库及 JPEG XL 静态解码库的前缀。旧版仅含 LibRaw 的前缀需要重建。重建脚本使用 [随附源码](codecs/raw/licenses/LibRaw-0.22.3.tar.gz)，发布时将可替换的 DLL 与许可一起打包。没有配置该前缀时，相机 RAW 由系统 WIC 处理。
 
-HEIF_PREFIX 使用 libheif 1.23.7 的动态库和头文件。脚本从仓库附带的源码构建，BPG 与 HEIF 共用一份可替换的 libde265。未配置时 HEIC 将使用 WIC。
+HEIF_PREFIX 使用 libheif 1.23.7 的动态库和头文件。脚本从仓库附带的源码构建，BPG 与 HEIF 共用一份可替换的 libde265。Windows 在 Qt 6.8 及以上、配置 ASTRA_HEIF_PREFIX 时启用 Apple HEIC 增益图读取。未配置时 HEIC 将使用 WIC 读取静态底图。
 
 配置前，给 AVIF_PREFIX、PHOTO_PREFIX 和 EXR_PREFIX 分别指定绝对路径。PHOTO_PREFIX 用于 JPEG XL、JPEG 2000，EXR_PREFIX 用于 [OpenEXR](codecs/exr/README.md)。首次构建使用上方脚本准备各自的静态依赖，已有相同前缀时可以跳过。ASTRA_EXR_7Z 指向实际安装的 7z.exe，用于压缩包内图像读取测试。
 

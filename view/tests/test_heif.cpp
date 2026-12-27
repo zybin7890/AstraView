@@ -2,9 +2,11 @@
 #include "design.h"
 #include "window.h"
 
+#include <cmath>
 #include <QBuffer>
 #include <QColorSpace>
 #include <QDir>
+#include <qfloat16.h>
 #include <QImageReader>
 #include <QProcess>
 #include <QTemporaryDir>
@@ -178,6 +180,131 @@ private slots:
         reader.setScaledSize ( { 40, 24 } );
         check ( reader.read (), QSize ( 40, 24 ) );
     }
+#ifdef ASTRA_VIEW_HEIF_GAIN
+    void gainMap_data ()
+    {
+        QTest::addColumn<QString> ( "name" );
+        QTest::addColumn<double> ( "headroom" );
+        QTest::addColumn<bool> ( "p3" );
+        QTest::newRow ( "MakerNote + Exif rotation" ) << QString ( "gain1.heic" ) << 8.0 << false;
+        QTest::newRow ( "XMP + irot + Display P3" ) << QString ( "gain2.heic" ) << 4.532783 << true;
+    }
+    void gainMap ()
+    {
+        QFETCH ( QString, name );
+        QFETCH ( double, headroom );
+        QFETCH ( bool, p3 );
+        const auto path = QFINDTESTDATA ( "heif/" + name );
+        QVERIFY ( !path.isEmpty () );
+        const Entry entry{ path };
+        const auto  photo = readPhoto ( entry, true );
+        const auto  raw   = readPhoto ( entry, false, 0, {}, false );
+        QVERIFY2 ( photo.gain.valid (), qPrintable ( photo.error ) );
+        QVERIFY ( raw.gain.valid () );
+        QCOMPARE ( photo.gain.title (), "Apple HDR HEIC" );
+        QCOMPARE ( photo.image, photo.gain.sdr );
+        QVERIFY ( photo.gain.apple );
+        // Both files also have unrelated primary XMP with headroom 99.1234.
+        QVERIFY ( std::abs ( std::exp2 ( photo.gain.capacityMax ) - headroom ) < .00001 );
+        QCOMPARE ( photo.gain.samples.format (), QImage::Format_Grayscale8 );
+        QCOMPARE ( photo.gain.samples.size (), QSize ( 48, 80 ) );
+        QCOMPARE ( photo.gain.base.size (), QSize ( 96, 160 ) );
+        QCOMPARE ( raw.gain.samples.size (), QSize ( 80, 48 ) );
+        QCOMPARE ( raw.gain.base.size (), QSize ( 160, 96 ) );
+        const auto rotate = QTransform ().rotate ( 90 );
+        QCOMPARE ( photo.gain.base, raw.gain.base.transformed ( rotate ) );
+        QCOMPARE ( photo.gain.samples, raw.gain.samples.transformed ( rotate ) );
+        constexpr int codes[] = { 0, 20, 21, 128, 255 };
+        for ( int i = 0; i < 5; ++i )
+            QCOMPARE ( raw.gain.samples.constScanLine ( 8 )[ i * 16 + 8 ], codes[ i ] );
+        if ( p3 )
+        {
+            QCOMPARE ( photo.gain.base.colorSpace (), QColorSpace ( QColorSpace::DisplayP3 ) );
+            QCOMPARE ( photo.image.colorSpace (), QColorSpace ( QColorSpace::SRgb ) );
+            QCOMPARE ( photo.image, photo.gain.base.convertedToColorSpace ( QColorSpace::SRgb ) );
+        }
+        constexpr hdr::Mapping enabled{ 203, 0, true };
+        const auto             frame = hdr::compose ( raw.gain, enabled, hdr::Output::ScRgb, nullptr, 80 );
+        QCOMPARE ( frame.format (), QImage::Format_RGBA16FPx4 );
+        QCOMPARE (
+            hdr::compose ( photo.gain, enabled, hdr::Output::ScRgb, nullptr, 80 ),
+            frame.transformed ( rotate )
+        );
+        if ( !p3 )
+        {
+            // Decode the actual SDR code; HEVC limited-range conversion rounds
+            // differently between decoders. Check both sides of the Rec.709 knee.
+            const double     code     = raw.image.pixelColor ( 16, 16 ).red () / 255.;
+            const double     base     = std::pow ( ( code + .055 ) / 1.055, 2.4 );
+            constexpr double factor[] = { 1, 1.12200436, 1.12772295, 2.83037055, 8 };
+            const auto       row      = reinterpret_cast<const qfloat16*> ( frame.constScanLine ( 16 ) );
+            for ( int i = 0; i < 5; ++i )
+                QVERIFY ( std::abs ( float ( row[ ( i * 32 + 16 ) * 4 ] ) - base * factor[ i ] ) < .001 );
+        }
+        const auto thumb = readPhoto ( entry, true, 40 );
+        QCOMPARE ( thumb.image.size (), QSize ( 24, 40 ) );
+        QVERIFY ( !thumb.gain.valid () );
+        Conversion cfg;
+        cfg.destination      = dir.filePath ( "out" );
+        cfg.format           = "png";
+        cfg.manageColor      = true;
+        const auto converted = convertOne ( entry, cfg );
+        QVERIFY2 ( converted.error.isEmpty (), qPrintable ( converted.error ) );
+        QCOMPARE (
+            QImage ( converted.path ).convertToFormat ( QImage::Format_RGB32 ),
+            photo.image.convertToFormat ( QImage::Format_RGB32 )
+        );
+    }
+    void gainArchive ()
+    {
+        if ( codecPath ().isEmpty () )
+            QSKIP ( "7-Zip unavailable" );
+        const auto file = QFINDTESTDATA ( "heif/gain2.heic" );
+        const auto path = dir.filePath ( "高光 [测试].cbz" );
+        QProcess   p;
+        p.setWorkingDirectory ( QFileInfo ( file ).absolutePath () );
+        p.start ( codecPath (), { "a", "-tzip", path, "gain2.heic" } );
+        QVERIFY ( p.waitForFinished ( 15000 ) );
+        QCOMPARE ( p.exitCode (), 0 );
+        const auto archive = scan ( { path } );
+        QCOMPARE ( archive.entries.size (), 1 );
+        const auto member = readPhoto ( archive.entries.first () );
+        const auto disk   = readPhoto ( Entry{ file } );
+        QVERIFY ( member.gain.valid () );
+        QCOMPARE ( member.gain.samples, disk.gain.samples );
+        QCOMPARE ( hdr::compose ( member.gain, { 203, 0, true } ), hdr::compose ( disk.gain, { 203, 0, true } ) );
+    }
+    void rejectedGain ()
+    {
+        for ( const auto& name : { "gain1.heic", "gain2.heic" } )
+        {
+            QFile f ( QFINDTESTDATA ( QString ( "heif/" ) + name ) );
+            QVERIFY ( f.open ( QIODevice::ReadOnly ) );
+            const auto good = f.readAll ();
+            const auto base = readPhoto ( Entry{ f.fileName () } ).image;
+            QVERIFY ( !base.isNull () );
+            for (
+                const auto& key :
+                { QByteArray ( "aux:hdrgainmap" ),
+                    QByteArray ( "HDRGainMapVersion" ),
+                    QByteArray ( good.contains ( "Apple iOS" ) ? "Apple iOS" : "4.532783" ) }
+            )
+            {
+                auto bytes = good;
+                auto pos   = bytes.lastIndexOf ( key );
+                QVERIFY ( pos > 0 );
+                bytes[ pos ] = 'X';
+                QFile target ( dir.filePath ( "bad.heic" ) );
+                QVERIFY ( target.open ( QIODevice::WriteOnly ) );
+                QCOMPARE ( target.write ( bytes ), bytes.size () );
+                target.close ();
+                const auto bad = readPhoto ( Entry{ target.fileName () } );
+                QVERIFY ( !bad.gain.valid () );
+                QCOMPARE ( bad.image, base );
+            }
+        }
+    }
+#endif
     void viewer ()
     {
         Window window ( dir.filePath ( "selftest.ini" ) );

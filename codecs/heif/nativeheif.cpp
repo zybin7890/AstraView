@@ -7,6 +7,7 @@
 #include <QColorSpace>
 #include <QCoreApplication>
 #include <QImageReader>
+#include <QIODevice>
 #include <QLibrary>
 #include <QtEndian>
 
@@ -16,18 +17,25 @@ namespace
 // load the Qt plugin and use WIC, AVIF and the other independent readers.
 struct Api
 {
+#ifdef Q_OS_WIN
     QLibrary library{ QCoreApplication::applicationDirPath () + "/libheif.dll" };
     bool     ready = library.load ();
 
     template <class T>
-    T symbol ( const char* name )
+    T symbol ( const char* name, bool& available )
     {
-        auto fn = ready ? library.resolve ( name ) : nullptr;
+        auto fn = available ? library.resolve ( name ) : nullptr;
         if ( !fn )
-            ready = false;
+            available = false;
         return reinterpret_cast<T> ( fn );
     }
-#define HEIF_API( name ) decltype ( &heif_##name ) name = symbol<decltype ( &heif_##name )> ( "heif_" #name )
+#define HEIF_SYMBOL( name, ok ) decltype ( &heif_##name ) name = symbol<decltype ( &heif_##name )> ( "heif_" #name, ok )
+#else
+    // Debian provides its own libheif.so.1 and libde265 decoder plugin.
+    static constexpr bool ready = true;
+#define HEIF_SYMBOL( name, ok ) decltype ( &heif_##name ) name = &heif_##name
+#endif
+#define HEIF_API( name ) HEIF_SYMBOL ( name, ready )
     HEIF_API ( init );
     HEIF_API ( deinit );
     HEIF_API ( context_alloc );
@@ -63,6 +71,18 @@ struct Api
     HEIF_API ( image_get_plane_readonly2 );
     HEIF_API ( image_is_premultiplied_alpha );
 #undef HEIF_API
+    // Missing optional symbols in a replacement DLL must not disable ordinary HEIF.
+    bool gain = ready;
+#define GAIN_API( name ) HEIF_SYMBOL ( name, gain )
+    GAIN_API ( image_handle_get_list_of_auxiliary_image_IDs );
+    GAIN_API ( image_handle_get_auxiliary_image_handle );
+    GAIN_API ( image_handle_get_auxiliary_type );
+    GAIN_API ( image_handle_release_auxiliary_type );
+    GAIN_API ( image_handle_get_metadata_content_type );
+    GAIN_API ( image_get_colorspace );
+    GAIN_API ( image_get_bits_per_pixel_range );
+#undef GAIN_API
+#undef HEIF_SYMBOL
 };
 
 const Api& api ()
@@ -157,11 +177,14 @@ struct NativeHeif::State
     bool               initialized = a.ready && !a.init ( nullptr ).code;
     heif_context*      ctx         = initialized ? a.context_alloc () : nullptr;
     heif_image_handle* primary     = nullptr;
+    heif_image_handle* gain        = nullptr;
     QSize              size;
     bool               rawOrientation = false;
     bool               transformed    = false;
     ~State ()
     {
+        if ( gain )
+            a.image_handle_release ( gain );
         if ( primary )
             a.image_handle_release ( primary );
         if ( ctx )
@@ -174,6 +197,18 @@ struct NativeHeif::State
         return { a.image_handle_get_width ( h ), a.image_handle_get_height ( h ) };
     }
     bool decode ( const heif_image_handle* h, QSize expected, QSize target, QImage& out ) const;
+    struct Geometry
+    {
+        int  angle = -1, mirror = -1;
+        bool complex = false;
+        bool oriented () const
+        {
+            return angle >= 0 || mirror >= 0;
+        }
+        bool operator== ( const Geometry& ) const = default;
+    };
+    Geometry geometry ( const heif_image_handle* h ) const;
+    QSize    gainSize;
 };
 
 NativeHeif::NativeHeif ()
@@ -182,7 +217,7 @@ NativeHeif::NativeHeif ()
 }
 NativeHeif::~NativeHeif () = default;
 
-bool NativeHeif::parse ( const QByteArray& data, QSize& size, int& orientation )
+bool NativeHeif::parse ( QIODevice* device, const QByteArray& data, QSize& size, int& orientation )
 {
     auto&       s = *state;
     const auto& a = s.a;
@@ -204,50 +239,176 @@ bool NativeHeif::parse ( const QByteArray& data, QSize& size, int& orientation )
     if ( s.size.isEmpty () || qMax ( s.size.width (), s.size.height () ) > 65535
          || qint64 ( s.size.width () ) * s.size.height () > ( 128LL << 20 ) )
         return false;
-    exif                = readExif ( a, s.primary );
-    const auto       id = a.image_handle_get_item_id ( s.primary );
-    heif_property_id props[ 4 ];
-    int              count = a.item_get_transformation_properties ( s.ctx, id, props, 4 );
-    // Use Qt's automatic transform switch for ordinary irot/imir. For
-    // composite crop transforms libheif applies the full ordered sequence.
-    int  angle = -1, mirror = -1;
-    bool complex = count >= 4;
-    for ( int i = 0; i < count && i < 4; ++i )
-    {
-        switch ( a.item_get_property_type ( s.ctx, id, props[ i ] ) )
-        {
-        case heif_item_property_type_transform_rotation:
-            if ( angle >= 0 || mirror >= 0 )
-                complex = true;
-            angle = a.item_get_property_transform_rotation_ccw ( s.ctx, id, props[ i ] ) / 90;
-            break;
-        case heif_item_property_type_transform_mirror:
-            if ( mirror >= 0 )
-                complex = true;
-            mirror = a.item_get_property_transform_mirror ( s.ctx, id, props[ i ] );
-            break;
-        default:
-            complex = true;
-            break;
-        }
-    }
-    s.transformed = angle >= 0 || mirror >= 0;
+    const auto exif = readExif ( a, s.primary );
+    const auto g    = s.geometry ( s.primary );
+    s.transformed   = g.oriented ();
     if ( !s.transformed )
         orientation = exifOrientation ( exif );
-    else if ( !complex )
+    else if ( !g.complex )
     {
-        s.rawOrientation = true;
-        if ( angle < 0 )
-            angle = 0;
+        s.rawOrientation          = true;
+        const int     angle       = qMax ( 0, g.angle );
         constexpr int rotations[] = { 0, 7, 3, 4 };
         orientation               = rotations[ angle & 3 ];
         if ( angle & 1 )
             s.size.transpose ();
-        if ( mirror >= 0 )
-            orientation ^= ( mirror ^ ( angle & 1 ) ) ? 1 : 2;
+        if ( g.mirror >= 0 )
+            orientation ^= ( g.mirror ^ ( angle & 1 ) ) ? 1 : 2;
     }
     size = s.size;
+    if ( device->property ( "astraHeifExif" ).isValid () )
+        device->setProperty ( "astraHeifExif", exif );
+    if ( device->property ( "astraHeifGainXmp" ).isValid () )
+        device->setProperty ( "astraHeifGainXmp", gainMetadata () );
     return true;
+}
+
+NativeHeif::State::Geometry NativeHeif::State::geometry ( const heif_image_handle* h ) const
+{
+    const auto       id = a.image_handle_get_item_id ( h );
+    heif_property_id props[ 4 ];
+    int              count = a.item_get_transformation_properties ( ctx, id, props, 4 );
+    // Use Qt's automatic transform switch for ordinary irot/imir. For
+    // composite crop transforms libheif applies the full ordered sequence.
+    Geometry g;
+    g.complex = count < 0 || count >= 4;
+    for ( int i = 0; i < count && i < 4; ++i )
+    {
+        switch ( a.item_get_property_type ( ctx, id, props[ i ] ) )
+        {
+        case heif_item_property_type_transform_rotation:
+            if ( g.oriented () )
+                g.complex = true;
+            g.angle = a.item_get_property_transform_rotation_ccw ( ctx, id, props[ i ] ) / 90;
+            break;
+        case heif_item_property_type_transform_mirror:
+            if ( g.mirror >= 0 )
+                g.complex = true;
+            g.mirror = a.item_get_property_transform_mirror ( ctx, id, props[ i ] );
+            break;
+        default:
+            g.complex = true;
+            break;
+        }
+    }
+    return g;
+}
+
+QByteArray NativeHeif::gainMetadata ()
+{
+    auto&       s = *state;
+    const auto& a = s.a;
+    if ( !a.gain || !s.primary || s.gain || qint64 ( s.size.width () ) * s.size.height () > ( 64LL << 20 )
+         || a.image_handle_has_alpha_channel ( s.primary ) )
+        return {};
+
+    // The auxl relationship and auxC type belong to the primary image.
+    // Never infer a gain map from item order, a thumbnail or arbitrary XMP.
+    constexpr auto filter = LIBHEIF_AUX_IMAGE_FILTER_OMIT_ALPHA | LIBHEIF_AUX_IMAGE_FILTER_OMIT_DEPTH;
+    heif_item_id   ids[ 17 ];
+    const int      count = a.image_handle_get_list_of_auxiliary_image_IDs ( s.primary, filter, ids, 17 );
+    if ( count <= 0 || count > 16 )
+        return {};
+    using Handle = std::unique_ptr<heif_image_handle, decltype ( a.image_handle_release )>;
+    Handle gain ( nullptr, a.image_handle_release );
+    for ( int i = 0; i < count; ++i )
+    {
+        heif_image_handle* h     = nullptr;
+        const auto         error = a.image_handle_get_auxiliary_image_handle ( s.primary, ids[ i ], &h );
+        Handle             candidate ( h, a.image_handle_release );
+        if ( error.code || !h )
+            return {};
+        const char* type = nullptr;
+        if ( a.image_handle_get_auxiliary_type ( h, &type ).code || !type )
+            return {};
+        const bool match = !std::strcmp ( type, "urn:com:apple:photo:2020:aux:hdrgainmap" );
+        a.image_handle_release_auxiliary_type ( h, &type );
+        if ( !match )
+            continue;
+        if ( gain )
+            return {};
+        gain = std::move ( candidate );
+    }
+    if ( !gain || a.image_handle_has_alpha_channel ( gain.get () ) )
+        return {};
+    heif_color_profile_nclx* nclx = nullptr;
+    if ( !a.image_handle_get_nclx_color_profile ( s.primary, &nclx ).code && nclx )
+    {
+        const auto transfer = nclx->transfer_characteristics;
+        a.nclx_color_profile_free ( nclx );
+        if ( transfer == 16 || transfer == 18 ) // PQ / HLG are not SDR base images.
+            return {};
+    }
+
+    // Return raw, co-sited samples. Qt's orientation toggle applies the
+    // primary's transform to both planes, including an Exif-only rotation.
+    const auto primary = s.geometry ( s.primary );
+    const auto aux     = s.geometry ( gain.get () );
+    if ( primary.complex || aux.complex || ( aux.oriented () && aux != primary ) )
+        return {};
+    auto size = s.dimensions ( gain.get () );
+    if ( aux.angle == 1 || aux.angle == 3 )
+        size.transpose ();
+    if ( size.isEmpty () || qAbs ( 2LL * size.width () - s.size.width () ) > 1
+         || qAbs ( 2LL * size.height () - s.size.height () ) > 1 )
+        return {};
+
+    // The gain map's own cdsc item is distinct from the primary image's XMP.
+    const int packets = a.image_handle_get_list_of_metadata_block_IDs ( gain.get (), "mime", ids, 17 );
+    if ( packets <= 0 || packets > 16 )
+        return {};
+    QByteArray xmp;
+    for ( int i = 0; i < packets; ++i )
+    {
+        const auto mime = a.image_handle_get_metadata_content_type ( gain.get (), ids[ i ] );
+        if ( !mime || std::strcmp ( mime, "application/rdf+xml" ) )
+            continue;
+        const auto bytes = a.image_handle_get_metadata_size ( gain.get (), ids[ i ] );
+        if ( !xmp.isEmpty () || bytes == 0 || bytes > ( 64u << 10 ) )
+            return {};
+        xmp.resize ( qsizetype ( bytes ) );
+        if ( a.image_handle_get_metadata ( gain.get (), ids[ i ], xmp.data () ).code )
+            return {};
+    }
+    if ( xmp.isEmpty () )
+        return {};
+    s.gainSize = size;
+    s.gain     = gain.release ();
+    return xmp;
+}
+
+QImage NativeHeif::readGain () const
+{
+    const auto& s = *state;
+    const auto& a = s.a;
+    if ( !s.gain )
+        return {};
+    std::unique_ptr<heif_decoding_options, decltype ( a.decoding_options_free )> opts (
+        a.decoding_options_alloc (),
+        a.decoding_options_free
+    );
+    if ( !opts || opts->version < 10 )
+        return {};
+    opts->num_codec_threads                     = 1;
+    opts->strict_decoding                       = 1;
+    opts->ignore_transformations                = 1;
+    opts->output_image_nclx_profile_passthrough = 1;
+    // Ask for native planes. Requesting grayscale or 8-bit conversion would
+    // silently turn unsupported RGB and high-depth images into false matches.
+    heif_image* raw   = nullptr;
+    const auto  error = a.decode_image ( s.gain, &raw, heif_colorspace_undefined, heif_chroma_undefined, opts.get () );
+    std::unique_ptr<heif_image, decltype ( a.image_release )> decoded ( raw, a.image_release );
+    if ( error.code || !raw || a.image_get_colorspace ( raw ) != heif_colorspace_monochrome
+         || a.image_get_bits_per_pixel_range ( raw, heif_channel_Y ) != 8
+         || a.image_get_primary_width ( raw ) != s.gainSize.width ()
+         || a.image_get_primary_height ( raw ) != s.gainSize.height () )
+        return {};
+    size_t     stride = 0;
+    const auto pixels = a.image_get_plane_readonly2 ( raw, heif_channel_Y, &stride );
+    if ( !pixels || stride < size_t ( s.gainSize.width () ) || stride > INT_MAX )
+        return {};
+    return QImage ( pixels, s.gainSize.width (), s.gainSize.height (), qsizetype ( stride ), QImage::Format_Grayscale8 )
+        .copy ();
 }
 
 bool NativeHeif::State::decode ( const heif_image_handle* h, QSize expected, QSize target, QImage& out ) const
@@ -288,7 +449,7 @@ bool NativeHeif::State::decode ( const heif_image_handle* h, QSize expected, QSi
     return true;
 }
 
-bool NativeHeif::read ( QImage& out, QSize target ) const
+bool NativeHeif::read ( QIODevice* device, QImage& out, QSize target ) const
 {
     const auto& s       = *state;
     const auto& a       = s.a;
@@ -323,5 +484,10 @@ bool NativeHeif::read ( QImage& out, QSize target ) const
                 return true;
         }
     }
-    return allowed ( s.size ) && s.decode ( s.primary, s.size, target, out );
+    if ( !allowed ( s.size ) || !s.decode ( s.primary, s.size, target, out ) )
+        return false;
+    // Decode the second plane only when the viewer has validated the metadata.
+    if ( target == s.size && device->property ( "astraHeifGain" ).isValid () )
+        device->setProperty ( "astraHeifGain", readGain () );
+    return true;
 }

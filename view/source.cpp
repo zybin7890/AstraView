@@ -28,6 +28,10 @@ Q_IMPORT_PLUGIN ( AstraRasterFormats )
 #include <QTransform>
 Q_IMPORT_PLUGIN ( AstraBpgPlugin )
 Q_IMPORT_PLUGIN ( AstraJxrPlugin )
+#ifdef ASTRA_VIEW_HEIF_GAIN
+#include "../codecs/heif/brand.h"
+Q_IMPORT_PLUGIN ( AstraHeifPlugin )
+#endif
 #endif
 
 namespace view
@@ -146,6 +150,9 @@ QStringList imageExtensions ()
             out << "apng";
 #ifdef Q_OS_LINUX
         out << "dds" << cameraFormats;
+#ifdef ASTRA_VIEW_HEIF_GAIN
+        out.removeAll ( "astra-heif" );
+#endif
 #endif
         out << "psd" << "psb" << "clip";
         out.removeDuplicates ();
@@ -697,6 +704,13 @@ static Photo loadPhoto (
     // the same extension hint that a QFile supplies, while keeping sniffing on.
     auto hint = suffix.toLatin1 ();
 #ifdef Q_OS_LINUX
+#ifdef ASTRA_VIEW_HEIF_GAIN
+    // KImageFormats also advertises HEIF but does not expose auxiliary
+    // planes. Select our reader by content on both QFile and QBuffer.
+    const auto brand = signature.mid ( 4 ) == "ftyp" ? isoPhotoBrand ( device ) : QByteArray{};
+    if ( brand == "heic" || brand == "heif" )
+        hint = "astra-heif";
+#endif
     if ( signature.startsWith ( "BPG\xfb" ) )
         hint = "bpg";
     // The system Qt RAW plugin applies its own orientation and automatic
@@ -786,7 +800,13 @@ static Photo loadPhoto (
         hint = hasAnimationControl ( device ) ? QByteArray ( "apng" ) : QByteArray ( "png" );
     // HEIF metadata may live outside the header, in a separate Exif item.
     if ( !thumbSide && signature.mid ( 4 ) == "ftyp" )
+    {
         device->setProperty ( "astraHeifExif", QByteArray{} );
+#ifdef ASTRA_VIEW_HEIF_GAIN
+        if ( !entry.page )
+            device->setProperty ( "astraHeifGainXmp", QByteArray{} );
+#endif
+    }
     if ( !thumbSide && hint == "dng" )
     {
         device->setProperty ( "astraDngChannels", 0 );
@@ -848,6 +868,10 @@ static Photo loadPhoto (
         reader.setScaledSize ( target );
     }
     out.format = QString::fromLatin1 ( reader.format () ).toUpper ();
+#if defined( Q_OS_LINUX ) && defined( ASTRA_VIEW_HEIF_GAIN )
+    if ( hint == "astra-heif" )
+        out.format = QString::fromLatin1 ( brand ).toUpper ();
+#endif
     if ( out.format == "AVIFS" )
         out.format = "AVIF"; // Qt echoes the file extension hint.
     if ( !thumbSide )
@@ -870,11 +894,23 @@ static Photo loadPhoto (
 #ifdef ASTRA_VIEW_GAINMAP
     QTransform gainTransform;
     bool       rotateBase = false;
-    if ( checkGain && autoRotate )
+    bool       rotateGain = checkGain && autoRotate;
+#ifdef ASTRA_VIEW_HEIF_GAIN
+    if ( const auto xmp = device->property ( "astraHeifGainXmp" ).toByteArray (); !xmp.isEmpty () )
+    {
+        out.gain = hdr::heifMetadata ( xmp, out.exif );
+        if ( out.gain.heic )
+        {
+            device->setProperty ( "astraHeifGain", QImage{} );
+            rotateGain = autoRotate;
+        }
+    }
+#endif
+    if ( rotateGain )
     {
         using H          = QImageIOHandler;
         auto orientation = reader.transformation ();
-        if ( !orientation )
+        if ( !orientation && checkGain )
         {
             // Qt JPEG concatenates APP1 segments. XMP before Exif can mask the
             // orientation; read just the primary Exif IFD in that case.
@@ -939,6 +975,19 @@ static Photo loadPhoto (
         if ( cancelled ( cancel ) )
             return {};
     }
+#ifdef ASTRA_VIEW_HEIF_GAIN
+    if ( out.gain.heic )
+    {
+        if ( cancelled ( cancel ) )
+            return {};
+        hdr::attachHeifSamples (
+            out.gain,
+            device->property ( "astraHeifGain" ).value<QImage> (),
+            out.image,
+            gainTransform
+        );
+    }
+#endif
 #endif
     normalizeColor ( out, manageColor );
 #ifdef ASTRA_VIEW_GAINMAP

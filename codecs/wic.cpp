@@ -3,6 +3,7 @@
 #include "raw/nativeraw.h"
 #endif
 #include "dds.h"
+#include "heif/brand.h"
 #ifdef ASTRA_USE_HEIF
 #include "heif/nativeheif.h"
 #endif
@@ -44,30 +45,7 @@ QByteArray identify ( QIODevice* dev, QByteArray hint = {} )
     if ( h.startsWith ( "II\xbc" ) && ( h[ 3 ] == 1 || h[ 3 ] == 0 ) )
         return "jxr";
     if ( h.mid ( 4, 4 ) == "ftyp" )
-    {
-        const auto length = qFromBigEndian<quint32> ( h.constData () );
-        if ( length < 16 || length > 4096 || length % 4 )
-            return {};
-        const auto box = dev->peek ( length );
-        if ( box.size () != length )
-            return {};
-        QByteArray format;
-        for ( int i = 8; i < box.size (); i += 4 )
-        {
-            if ( i == 12 )
-                continue;
-            const auto brand = box.mid ( i, 4 );
-            if ( brand == "avif" || brand == "avis" )
-                return "avif";
-            if ( brand == "crx " )
-                return "cr3";
-            if ( brand == "heic" || brand == "heix" || brand == "hevc" || brand == "hevx" )
-                format = "heic";
-            if ( format.isEmpty () && ( brand == "mif1" || brand == "msf1" ) )
-                format = "heif";
-        }
-        return format;
-    }
+        return isoPhotoBrand ( dev );
     if ( h.startsWith ( "FUJIFILMCCD-RAW " ) )
         return "raf";
     if ( h.mid ( 6, 8 ) == "HEAPCCDR" && h.startsWith ( "II" ) )
@@ -277,12 +255,8 @@ struct Decode
         if ( key == "heic" || key == "heif" )
         {
             heif = std::make_unique<NativeHeif> ();
-            if ( heif->parse ( data, size, orientation ) )
-            {
-                if ( dev->property ( "astraHeifExif" ).isValid () )
-                    dev->setProperty ( "astraHeifExif", heif->exif );
+            if ( heif->parse ( dev, data, size, orientation ) )
                 return;
-            }
             heif.reset ();
         }
 #endif
@@ -438,7 +412,7 @@ public:
 #ifdef ASTRA_USE_HEIF
         if ( s.heif )
         {
-            if ( !s.heif->read ( out, target ) )
+            if ( !s.heif->read ( device (), out, target ) )
                 return false;
             current = next++;
             *image  = std::move ( out );

@@ -1,0 +1,4 @@
+{
+    "Keys": ["heic", "heif", "hif", "astra-heif"],
+    "MimeTypes": ["image/heic", "image/heif", "image/heif", "image/heif"]
+}

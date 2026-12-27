@@ -8,11 +8,12 @@ class NativeHeif
 public:
     NativeHeif ();
     ~NativeHeif ();
-    bool       parse ( const QByteArray& data, QSize& size, int& orientation );
-    bool       read ( QImage& out, QSize target ) const;
-    QByteArray exif;
+    bool parse ( QIODevice* device, const QByteArray& data, QSize& size, int& orientation );
+    bool read ( QIODevice* device, QImage& out, QSize target ) const;
 
 private:
+    QByteArray gainMetadata ();
+    QImage     readGain () const;
     struct State;
     std::unique_ptr<State> state;
 };

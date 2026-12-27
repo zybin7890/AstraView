@@ -1200,6 +1200,9 @@ void Window::hdrInfo ()
     heading ( "HDR 输出" );
 #ifdef ASTRA_VIEW_GAINMAP
     QString formats = "Ultra HDR JPEG、Apple HDR JPEG";
+#ifdef ASTRA_VIEW_HEIF_GAIN
+    formats += " / HEIC";
+#endif
 #ifdef ASTRA_VIEW_HDR
     formats += " 或标有 PQ、HLG 的 AVIF";
 #endif

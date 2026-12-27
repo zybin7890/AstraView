@@ -26,6 +26,8 @@ The optional BPG reader uses an unmodified, replaceable [libde265 1.1.3](https:/
 
 The optional Windows HEIC reader uses a replaceable [libheif 1.23.7](https://packages.debian.org/source/sid/libheif) DLL under LGPL-3.0-or-later with the same libde265 DLL as BPG. The package includes its unmodified source, copyright notices, license texts and offline rebuild instructions in licenses/AstraHeif. You may replace these libraries and reverse engineer the application to debug such changes.
 
+On Debian the HEIC reader dynamically links the system [libheif](https://github.com/strukturag/libheif) and uses its libde265 decoder plugin. See /usr/share/doc/libheif1/copyright and /usr/share/doc/libheif-plugin-libde265/copyright for the Debian libraries’ notices and terms. The HEIC gain-map test files are synthetic charts made for this project.
+
 On Debian the JPEG XR reader links the system [jxrlib](https://github.com/4creators/jxrlib) maintained by Debian (Microsoft Corp., BSD-2-Clause). The BPG reader links the system libde265. See /usr/share/doc/libjxr0t64/copyright and /usr/share/doc/libde265-0/copyright for their respective notices and terms.
 
 The Windows camera RAW reader optionally uses a replaceable [LibRaw 0.22.3](https://www.libraw.org/download) DLL under LGPL-2.1-only. Its original source archive, copyright notices, license and offline rebuild instructions are included in licenses/AstraRaw. You may replace this DLL and reverse engineer the application to debug your modifications to it.

@@ -42,6 +42,35 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     target_include_directories(astra_view_linux_rasters PRIVATE ${RAW_INCLUDE_DIRS})
     target_link_libraries(astra_view_linux_rasters PRIVATE Qt6::Gui de265 ${RAW_SHARED} PkgConfig::JXL ZLIB::ZLIB)
     target_link_libraries(astra_view_engine PRIVATE astra_view_linux_rasters)
+    # Optional in a regular build. The Debian package also builds the HEIF
+    # test, so it must have the v10 decoding options and the HEVC decoder.
+    find_path(HEIF_INCLUDE_DIR libheif/heif.h)
+    find_library(HEIF_SHARED NAMES libheif.so libheif.so.1)
+    if(HEIF_INCLUDE_DIR AND HEIF_SHARED AND Qt6_VERSION VERSION_GREATER_EQUAL 6.8)
+        include(CheckCXXSourceCompiles)
+        include(CMakePushCheckState)
+        cmake_push_check_state(RESET)
+        set(CMAKE_REQUIRED_INCLUDES "${HEIF_INCLUDE_DIR}")
+        set(CMAKE_REQUIRED_LIBRARIES "${HEIF_SHARED}")
+        check_cxx_source_compiles([=[
+            #include <libheif/heif.h>
+            int main() {
+                static_assert(LIBHEIF_HAVE_VERSION(1, 23, 4));
+                heif_decoding_options options{};
+                options.output_image_nclx_profile_passthrough = 1;
+                return heif_get_version_number() == 0;
+            }
+        ]=] ASTRA_HEIF_V10)
+        cmake_pop_check_state()
+        if(ASTRA_HEIF_V10)
+            target_sources(astra_view_rasters PRIVATE heif.cpp heif.json
+                ../codecs/heif/nativeheif.cpp ../codecs/heif/nativeheif.h ../codecs/heif/brand.h)
+            target_include_directories(astra_view_rasters PRIVATE ${HEIF_INCLUDE_DIR})
+            target_link_libraries(astra_view_rasters PRIVATE ${HEIF_SHARED})
+            target_compile_definitions(astra_view_engine PUBLIC ASTRA_VIEW_HEIF_GAIN)
+            set(astra_linux_heif TRUE)
+        endif()
+    endif()
 endif()
 add_library(astra_view_ui STATIC
     design.cpp design.h
@@ -66,6 +95,9 @@ if(WIN32)
     if(Qt6_VERSION VERSION_GREATER_EQUAL 6.8)
         if(ASTRA_AVIF_PREFIX)
             target_compile_definitions(astra_view_engine PUBLIC ASTRA_VIEW_HDR)
+        endif()
+        if(ASTRA_HEIF_PREFIX)
+            target_compile_definitions(astra_view_engine PUBLIC ASTRA_VIEW_HEIF_GAIN)
         endif()
         target_sources(astra_view_ui PRIVATE hdrdisplay.cpp hdrdisplay.h)
         target_link_libraries(astra_view_ui PRIVATE d3d11)
@@ -116,14 +148,16 @@ if(BUILD_TESTING)
         add_test(NAME view_raw_extra COMMAND astra_view_raw_extra_test)
         set_tests_properties(view_raw_extra PROPERTIES TIMEOUT 600)
     endif()
-    if(WIN32)
-        if(ASTRA_HEIF_PREFIX)
-            add_executable(astra_view_heif_test tests/test_heif.cpp)
-            target_link_libraries(astra_view_heif_test PRIVATE astra_view_ui Qt6::Test)
+    if((WIN32 AND ASTRA_HEIF_PREFIX) OR astra_linux_heif)
+        add_executable(astra_view_heif_test tests/test_heif.cpp)
+        target_link_libraries(astra_view_heif_test PRIVATE astra_view_ui Qt6::Test)
+        if(WIN32)
             add_dependencies(astra_view_heif_test AstraImageFormats)
-            add_test(NAME view_heif COMMAND astra_view_heif_test)
-            set_tests_properties(view_heif PROPERTIES TIMEOUT 90)
         endif()
+        add_test(NAME view_heif COMMAND astra_view_heif_test)
+        set_tests_properties(view_heif PROPERTIES TIMEOUT 90)
+    endif()
+    if(WIN32)
         add_executable(astra_view_jxr_dds_test tests/test_jxr_dds.cpp)
         target_link_libraries(astra_view_jxr_dds_test PRIVATE astra_view_ui Qt6::Test)
         add_dependencies(astra_view_jxr_dds_test AstraImageFormats)
