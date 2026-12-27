@@ -14,6 +14,7 @@
 #include <QInputDialog>
 #include <QMenu>
 #include <QMessageBox>
+#include <QMimeData>
 #include <QMovie>
 #include <QPainter>
 #include <QPrintDialog>
@@ -21,6 +22,7 @@
 #include <QProcess>
 #include <QRandomGenerator>
 #include <QRegularExpression>
+#include <QScreen>
 #include <QStandardPaths>
 #include <QUrl>
 
@@ -1130,6 +1132,7 @@ void Window::prepareActions ()
             sendTo ( 0, true );
         }
     );
+    prepareExtraActions ();
     add (
         editMenu,
         { "copy", "paste", "copyInfo", "copyPath", "", "convert", "saveAs", "crop", "adjust", "rename", "delete" }
@@ -1152,6 +1155,241 @@ void Window::prepareActions ()
     add ( contextMenu, { "closeFile", "quit" } );
     for ( auto m : { fileMenu, contextMenu, pictureMenu, slideMenu, effectsMenu, zoomMenu, editMenu } )
         connect ( m, &QMenu::aboutToShow, this, &Window::refreshActions );
+}
+void Window::prepareExtraActions ()
+{
+    // These commands are opt-in. The shortcut editor and imported profiles
+    // use the same QAction list; no key is intercepted outside that list.
+    auto bind = [ this ] ( QString id, QString label, const std::function<void ()>& run )
+    {
+        act ( id, label, {}, run );
+    };
+    bind (
+        "clone",
+        "在新窗口中打开当前图集",
+        [ this ]
+        {
+            cloneWindow ();
+        }
+    );
+    bind (
+        "frameFirst",
+        "第一帧 / 文档首页",
+        [ this ]
+        {
+            seekFrame ( 0 );
+        }
+    );
+    bind (
+        "frameLast",
+        "最后一帧 / 文档末页",
+        [ this ]
+        {
+            seekFrame ( photo.frames - 1 );
+        }
+    );
+    bind (
+        "singlePrev",
+        "向前翻一张",
+        [ this ]
+        {
+            turn ( -1, true );
+        }
+    );
+    bind (
+        "singleNext",
+        "向后翻一张",
+        [ this ]
+        {
+            turn ( 1, true );
+        }
+    );
+    bind (
+        "swapPair",
+        "切换双页阅读方向",
+        [ this ]
+        {
+            if ( prefs.mode == Mode::Pair || prefs.mode == Mode::PairRtl )
+                mode ( prefs.mode == Mode::Pair ? Mode::PairRtl : Mode::Pair );
+        }
+    );
+    auto orient = [ this, bind ] ( const QString& id, const QString& name, int turns )
+    {
+        bind (
+            id,
+            name,
+            [ this, turns ]
+            {
+                if ( effects.turns != turns )
+                    rotate ( turns - effects.turns );
+            }
+        );
+    };
+    orient ( "orientLeft", "设为逆时针 90°", 3 );
+    orient ( "orientRight", "设为顺时针 90°", 1 );
+    orient ( "orientDown", "设为倒置", 2 );
+    bind (
+        "zoomStepIn",
+        "放大一个百分点",
+        [ this ]
+        {
+            canvas->zoomStep ( 1 );
+        }
+    );
+    bind (
+        "zoomStepOut",
+        "缩小一个百分点",
+        [ this ]
+        {
+            canvas->zoomStep ( -1 );
+        }
+    );
+    bind (
+        "zoomReset",
+        "恢复当前查看模式的缩放",
+        [ this ]
+        {
+            canvas->setMode ( prefs.mode );
+        }
+    );
+    bind (
+        "fitWindow",
+        "按图片尺寸调整窗口",
+        [ this ]
+        {
+            if ( !loaded () || isFullScreen () || !screen () )
+                return;
+            if ( isMaximized () )
+                showNormal ();
+            const auto area  = screen ()->availableGeometry ();
+            const auto image = canvas->displayed ().size () / canvas->devicePixelRatioF ();
+            const auto outer =
+                ( image + ( size () - canvas->size () ) ).boundedTo ( area.size () ).expandedTo ( minimumSize () );
+            QRect box ( {}, outer );
+            box.moveCenter ( geometry ().center () );
+            box.moveLeft (
+                qBound ( area.left (), box.left (), qMax ( area.left (), area.right () - outer.width () + 1 ) )
+            );
+            box.moveTop (
+                qBound ( area.top (), box.top (), qMax ( area.top (), area.bottom () - outer.height () + 1 ) )
+            );
+            setGeometry ( box );
+        }
+    );
+    bind (
+        "panCenter",
+        "移动到画面中心",
+        [ this ]
+        {
+            canvas->panTo ( Qt::AlignCenter );
+        }
+    );
+    bind (
+        "panTopLeft",
+        "移动到左上角",
+        [ this ]
+        {
+            canvas->panTo ( Qt::AlignLeft | Qt::AlignTop );
+        }
+    );
+    bind (
+        "panTopRight",
+        "移动到右上角",
+        [ this ]
+        {
+            canvas->panTo ( Qt::AlignRight | Qt::AlignTop );
+        }
+    );
+    bind (
+        "panBottomLeft",
+        "移动到左下角",
+        [ this ]
+        {
+            canvas->panTo ( Qt::AlignLeft | Qt::AlignBottom );
+        }
+    );
+    bind (
+        "panBottomRight",
+        "移动到右下角",
+        [ this ]
+        {
+            canvas->panTo ( Qt::AlignRight | Qt::AlignBottom );
+        }
+    );
+    bind (
+        "copyScaled",
+        "按当前缩放比例复制图片",
+        [ this ]
+        {
+            copyImage ( true );
+        }
+    );
+    bind (
+        "copyFile",
+        "复制图片文件",
+        [ this ]
+        {
+            if ( !loaded () )
+                return;
+            const auto& entry = entries.at ( current );
+            if ( entry.clipboard () || entry.inArchive () || !QFileInfo ( entry.path ).isFile () )
+            {
+                notice ( "仅支持复制磁盘上的图片文件" );
+                return;
+            }
+            auto data = new QMimeData;
+            data->setUrls ( { QUrl::fromLocalFile ( entry.path ) } );
+            qApp->clipboard ()->setMimeData ( data );
+            notice ( "已复制图片文件" );
+        }
+    );
+    bind (
+        "lastBookmark",
+        "打开最新书签",
+        [ this ]
+        {
+            if ( favorites.isEmpty () )
+                notice ( "还没有书签" );
+            else
+                openSaved ( favorites.first () );
+        }
+    );
+    bind (
+        "filePopup",
+        "文件菜单",
+        [ this ]
+        {
+            fileMenu->popup ( mapToGlobal ( rect ().center () ) );
+        }
+    );
+    bind (
+        "groupPopup",
+        "分组菜单",
+        [ this ]
+        {
+            groupMenu->popup ( mapToGlobal ( rect ().center () ) );
+        }
+    );
+    bind (
+        "libraryPopup",
+        "图片文件夹菜单",
+        [ this ]
+        {
+            copyMenu->popup ( mapToGlobal ( rect ().center () ) );
+        }
+    );
+    for ( int slot = 2; slot <= 4; ++slot )
+        bind (
+            QString ( "libraryCopy%1" ).arg ( slot ),
+            QString ( "复制到图片文件夹 %1" ).arg ( slot ),
+            [ this, slot ]
+            {
+                if ( slot > prefs.photoFolders.size () )
+                    notice ( QString ( "请先在设置中添加图片文件夹 %1" ).arg ( slot ) );
+                else
+                    sendTo ( slot - 1, false );
+            }
+        );
 }
 void Window::refreshActions ()
 {
@@ -1293,13 +1531,40 @@ void Window::startCrop ()
         toggleMovie ();
     canvas->setCropping ( !canvas->cropping () );
 }
-void Window::copyImage ()
+void Window::copyImage ( bool scaled )
 {
     if ( !loaded () || rendering )
         return;
     auto image = canvas->displayed ();
     if ( canvas->cropping () && !canvas->selection ().isEmpty () )
         image = image.copy ( canvas->selection () );
+    if ( scaled )
+    {
+        const auto size = ( image.size () * canvas->zoom () ).expandedTo ( { 1, 1 } );
+        if ( size != image.size () )
+        {
+            const auto pixels = qint64 ( size.width () ) * size.height ();
+            if ( pixels > 256LL * 1024 * 1024 / qMax ( 4, image.depth () / 8 ) )
+            {
+                notice ( "缩放后的图片过大，请先缩小再复制" );
+                return;
+            }
+            const auto& p = prefs.canvas;
+            if ( pixels <= 12LL * 1024 * 1024 && p.filter )
+                image = resamplePhoto ( image, size, int ( p.sampling ), p.filter == 2 ? p.sharpness : 0 );
+            else
+                image = image.scaled (
+                    size,
+                    Qt::IgnoreAspectRatio,
+                    p.filter && p.sampling != Sampling::Pixel ? Qt::SmoothTransformation : Qt::FastTransformation
+                );
+        }
+    }
+    if ( image.isNull () )
+    {
+        notice ( "可用内存不足，未复制图片" );
+        return;
+    }
     qApp->clipboard ()->setImage ( image );
     notice ( "已复制到剪贴板" );
 }

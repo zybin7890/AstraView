@@ -145,6 +145,7 @@ private:
     bool                     showControls = true, showCaption = true;
     void                     prepareChrome ();
     void                     prepareActions ();
+    void                     prepareExtraActions ();
     void                     refreshBars ();
     void                     refreshActions ();
     void                     popBar ( bool upper, bool lower );
@@ -178,7 +179,8 @@ private:
     void                     chooseFolder ();
     void                     paste ();
     void                     selectPage ();
-    void                     copyImage ();
+    void                     copyImage ( bool scaled = false );
+    void                     cloneWindow ();
     void                     copyInfo ();
     void                     showPrompts ();
     void                     sendTo ( int index, bool move );
@@ -201,7 +203,7 @@ private:
     int                      applyGrouping ( const QString& selectedKey = {} );
     void                     sort ( Sort, bool );
     void                     request ( int index, bool retain, std::optional<double> offset = {}, int page = -1 );
-    void                     turn ( int step );
+    void                     turn ( int step, bool singlePage = false );
     void                     random ( int delta );
     void                     adjacent ( int delta );
     void                     install ( const QList<Photo>& pages, std::optional<double> offset );

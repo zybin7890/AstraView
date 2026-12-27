@@ -460,13 +460,13 @@ void Canvas::resample ()
     );
 }
 
-void Canvas::zoomTo ( double target, QPointF focus )
+void Canvas::zoomTo ( double target, QPointF focus, bool snap )
 {
     if ( images.isEmpty () )
         return;
     auto dpr = devicePixelRatioF ();
     target   = qBound ( minRatio / dpr, target, maxRatio / dpr );
-    if ( qAbs ( target * dpr - 1 ) < .025 )
+    if ( snap && qAbs ( target * dpr - 1 ) < .025 )
         target = 1. / dpr;
     easing.stop ();
     anchor        = focus;
@@ -499,6 +499,25 @@ void Canvas::zoomAt ( double factor, QPointF pos )
 void Canvas::actual ( double ratio )
 {
     zoomTo ( ratio / devicePixelRatioF (), center ( size () ) );
+}
+void Canvas::zoomStep ( int percentagePoints )
+{
+    // Successive presses start from the previous destination, even while easing.
+    zoomTo ( endScale + percentagePoints * .01 / devicePixelRatioF (), center ( size () ), false );
+}
+void Canvas::panTo ( Qt::Alignment alignment )
+{
+    if ( images.isEmpty () )
+        return;
+    easing.stop ();
+    scale         = endScale;
+    const auto dx = width () - extent.width () * scale;
+    const auto dy = height () - extent.height () * scale;
+    origin.setX ( alignment & Qt::AlignLeft ? 0. : alignment & Qt::AlignRight ? dx : dx / 2 );
+    origin.setY ( alignment & Qt::AlignTop ? 0. : alignment & Qt::AlignBottom ? dy : dy / 2 );
+    clamp ();
+    invalidate ();
+    emit scaleChanged ();
 }
 
 void Canvas::pan ( QPointF delta )

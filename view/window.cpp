@@ -168,7 +168,15 @@ Window::Window ( const QString& config, QWidget* parent )
     prepareActions ();
     loadShortcuts ();
     prepareChrome ();
-    connect ( canvas, &Canvas::step, this, &Window::turn );
+    connect (
+        canvas,
+        &Canvas::step,
+        this,
+        [ this ] ( int step )
+        {
+            turn ( step );
+        }
+    );
     connect (
         canvas,
         &Canvas::continued,
@@ -358,6 +366,43 @@ void Window::openMemory ( const QImage& input )
     set.entries.push_back ( { {}, {}, image.sizeInBytes (), QDateTime::currentDateTime (), image } );
     openedPaths.clear ();
     beginCollection ( std::move ( set ), {} );
+}
+void Window::cloneWindow ()
+{
+    // A second top-level window keeps memory images and archive credentials
+    // in process, and works even with single-instance forwarding enabled.
+    auto other = new Window ( settings.fileName () );
+    other->setAttribute ( Qt::WA_DeleteOnClose );
+    other->resize ( size () );
+    other->prefs = prefs;
+    other->canvas->setPrefs ( prefs.canvas );
+    other->recent      = recent;
+    other->favorites   = favorites;
+    other->archiveKeys = archiveKeys;
+    other->browseDir   = browseDir;
+    other->show ();
+    if ( current < 0 || current >= entries.size () )
+        return;
+    other->openedPaths = openedPaths;
+    other->ungrouped   = ungrouped;
+    other->entries     = entries;
+    other->strip->populate ( other->entries );
+    if ( loaded () )
+    {
+        other->effects = effects;
+        if ( canvas->mode () == Mode::Manual )
+            connect (
+                other,
+                &Window::displayed,
+                other,
+                [ other, ratio = canvas->zoom () ]
+                {
+                    other->canvas->actual ( ratio );
+                },
+                Qt::SingleShotConnection
+            );
+    }
+    other->request ( current, true, {}, loaded () ? photo.page : 0 );
 }
 void Window::setBusy ( bool value )
 {
@@ -868,12 +913,12 @@ void Window::rotate ( int n )
     e.turns = ( e.turns + n + 4 ) % 4;
     changeEffects ( e );
 }
-void Window::turn ( int delta )
+void Window::turn ( int delta, bool singlePage )
 {
     if ( current < 0 || entries.isEmpty () )
         return;
     int next = current + delta;
-    if ( pairMode ( prefs.mode ) )
+    if ( !singlePage && pairMode ( prefs.mode ) )
     {
         if ( delta == 1 )
             next = current + shownCount;

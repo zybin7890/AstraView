@@ -107,7 +107,9 @@ public:
         return origin;
     }
     void zoomAt ( double factor, QPointF pos = {} );
+    void zoomStep ( int percentagePoints );
     void actual ( double ratio );
+    void panTo ( Qt::Alignment alignment );
     void panOrNext ( int x, int y, bool page = false );
     void setContinuations ( bool before, bool after )
     {
@@ -181,7 +183,7 @@ private:
     void              alignImage ( bool preserve = false, std::optional<double> offset = {} );
     void              clamp ();
     void              pan ( QPointF delta );
-    void              zoomTo ( double target, QPointF focus );
+    void              zoomTo ( double target, QPointF focus, bool snap = true );
     void              invalidate ();
     void              resample ();
     void              updateBackground ();

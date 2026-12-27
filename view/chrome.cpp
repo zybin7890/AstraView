@@ -299,7 +299,7 @@ void Window::prepareChrome ()
         buttons->addWidget ( b );
         return b;
     };
-    barButton ( "fileButton", "文件", 46, fileMenu );
+    shortcutHint ( barButton ( "fileButton", "文件", 46, fileMenu ), actions[ "filePopup" ], "文件" );
     auto exifButton = barButton ( "exifButton", "EXIF", 54 );
     exifButton->setToolButtonStyle ( Qt::ToolButtonTextBesideIcon );
     exifButton->setIcon ( icon ( Glyph::Info ) );
@@ -308,7 +308,7 @@ void Window::prepareChrome ()
     connect ( exifButton, &QToolButton::clicked, this, &Window::toggleInfo );
     buttons->addStretch ();
     shortcutHint ( barButton ( "bookmarkButton", "书签", 48, bookmarkMenu ), actions[ "bookmarkPopup" ], "书签" );
-    barButton ( "groupButton", "分组", 44, groupMenu );
+    shortcutHint ( barButton ( "groupButton", "分组", 44, groupMenu ), actions[ "groupPopup" ], "分组" );
     shortcutHint ( barButton ( "zoomButton", "缩放", 46, zoomMenu ), actions[ "zoomPopup" ], "缩放" );
     auto hdr = barButton ( "hdrButton", "HDR", 59 );
     hdr->setIconSize ( QSize ( 18, 18 ) );
@@ -322,7 +322,7 @@ void Window::prepareChrome ()
     imageButton->setToolButtonStyle ( Qt::ToolButtonTextBesideIcon );
     shortcutHint ( imageButton, actions[ "imagePopup" ], "图像" );
     shortcutHint ( barButton ( "slideButton", "幻灯片放映", 82, slideMenu ), actions[ "slidePopup" ], "幻灯片放映" );
-    barButton ( "copyButton", "复制到", 61, copyMenu );
+    shortcutHint ( barButton ( "copyButton", "复制到", 61, copyMenu ), actions[ "libraryPopup" ], "复制到" );
     pinTop = barButton ( "pinTopButton", "", 31 );
     shortcutHint ( pinTop, actions[ "pinTop" ], "锁定菜单栏" );
     pinTop->setIcon ( icon ( Glyph::Pin ) );

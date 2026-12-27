@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <QApplication>
 #include <QBuffer>
+#include <QClipboard>
 #include <QColorSpace>
 #include <QComboBox>
 #include <QDataStream>
@@ -26,6 +27,7 @@
 #include <QMovie>
 #include <QPainter>
 #include <QPlainTextEdit>
+#include <QPointer>
 #include <QProcess>
 #include <QPushButton>
 #include <QRadioButton>
@@ -1294,7 +1296,11 @@ private slots:
         auto data = readPhoto ( fromPath ( path ) );
         QVERIFY ( data.animated );
         QCOMPARE ( data.frames, 2 );
-        Window w ( dir.filePath ( "animation.ini" ) );
+        const auto config = dir.filePath ( "animation.ini" );
+        QSettings  prefs ( config, QSettings::IniFormat );
+        prefs.setValue ( "keys/frameFirst", "Alt+Home" );
+        prefs.setValue ( "keys/frameLast", "Alt+End" );
+        Window w ( config );
         w.show ();
         w.open ( { path } );
         QTRY_VERIFY ( w.loaded () && w.movie );
@@ -1308,6 +1314,138 @@ private slots:
         QCOMPARE ( w.movie->currentFrameNumber (), 0 );
         QTest::keyClick ( w.surface (), Qt::Key_Period );
         QCOMPARE ( w.movie->currentFrameNumber (), 1 );
+        QTest::keyClick ( w.surface (), Qt::Key_Home, Qt::AltModifier );
+        QCOMPARE ( w.movie->currentFrameNumber (), 0 );
+        QTest::keyClick ( w.surface (), Qt::Key_End, Qt::AltModifier );
+        QCOMPARE ( w.movie->currentFrameNumber (), 1 );
+        QCOMPARE ( w.movie->state (), QMovie::Paused );
+        w.close ();
+    }
+    void extraShortcuts ()
+    {
+        const auto config = dir.filePath ( "extra-keys.ini" );
+        {
+            Window original ( config );
+            QVERIFY ( original.actions[ "clone" ]->shortcuts ().isEmpty () );
+            QCOMPARE ( original.actions[ "rotateR" ]->shortcut (), QKeySequence ( "Alt+Right" ) );
+        }
+        QSettings settings ( config, QSettings::IniFormat );
+        settings.setValue ( "keys/rotateR", "R" );
+        settings.setValue ( "keys/rotateL", "Shift+R" );
+        settings.setValue ( "keys/rotate180", "" );
+        settings.setValue ( "keys/orientRight", "Alt+Right" );
+        settings.setValue ( "keys/orientLeft", "Alt+Left" );
+        settings.setValue ( "keys/orientDown", "Alt+Down" );
+        settings.setValue ( "keys/singlePrev", "Shift+PgUp" );
+        settings.setValue ( "keys/singleNext", "Shift+PgDown" );
+        settings.setValue ( "keys/swapPair", "2" );
+        settings.setValue ( "keys/lastBookmark", "Ctrl+B" );
+        settings.setValue ( "keys/clone", "Ctrl+N" );
+        settings.setValue ( "keys/filePopup", "Alt+F" );
+        Window w ( config );
+        w.resize ( 780, 550 );
+        w.show ();
+        w.open ( { second } );
+        QTRY_VERIFY ( w.loaded () && w.pageIndex () == 1 );
+        auto c = w.surface ();
+        w.activateWindow ();
+        c->setFocus ();
+        QTRY_VERIFY ( w.isActiveWindow () );
+        QTest::keyClick ( c, Qt::Key_Right, Qt::AltModifier );
+        QTest::keyClick ( c, Qt::Key_Right, Qt::AltModifier );
+        QTRY_VERIFY ( !w.rendering && w.effects.turns == 1 );
+        QCOMPARE ( c->displayed ().size (), QSize ( 540, 360 ) );
+        QTest::keyClick ( c, Qt::Key_Left, Qt::AltModifier );
+        QCOMPARE ( w.effects.turns, 3 );
+        QTest::keyClick ( c, Qt::Key_Down, Qt::AltModifier );
+        QCOMPARE ( w.effects.turns, 2 );
+        QTest::keyClick ( c, Qt::Key_Up, Qt::AltModifier );
+        QCOMPARE ( w.effects.turns, 0 );
+
+        QTest::keyClick ( c, Qt::Key_B );
+        QTest::keyClick ( c, Qt::Key_7 );
+        QTRY_VERIFY ( w.loaded () && w.shownCount == 2 );
+        QTest::keyClick ( c, Qt::Key_PageDown, Qt::ShiftModifier );
+        QTRY_VERIFY ( w.loaded () && w.pageIndex () == 2 );
+        QTest::keyClick ( c, Qt::Key_PageUp, Qt::ShiftModifier );
+        QTRY_VERIFY ( w.loaded () && w.pageIndex () == 1 );
+        QTest::keyClick ( c, Qt::Key_2 );
+        QTRY_VERIFY ( w.loaded () && c->mode () == Mode::PairRtl );
+        QTest::keyClick ( c, Qt::Key_5 );
+        QTRY_VERIFY ( w.loaded () && c->mode () == Mode::Scroll );
+        QTest::keyClick ( c, Qt::Key_PageUp, Qt::ShiftModifier );
+        QTRY_VERIFY ( w.loaded () && w.pageIndex () == 0 );
+        QTest::keyClick ( c, Qt::Key_B, Qt::ControlModifier );
+        QTRY_VERIFY ( w.loaded () && w.pageIndex () == 1 );
+        QTest::keyClick ( c, Qt::Key_N, Qt::ControlModifier );
+        QPointer<Window> other;
+        for ( auto widget : QApplication::topLevelWidgets () )
+            if ( auto copy = qobject_cast<Window*> ( widget ); copy && copy != &w && copy->isVisible () )
+                other = copy;
+        QTRY_VERIFY ( other && other->loaded () );
+        QCOMPARE ( other->pageIndex (), w.pageIndex () );
+        QCOMPARE ( other->pageCount (), w.pageCount () );
+        QCOMPARE ( other->surface ()->mode (), Mode::Scroll );
+        other->navigate ( 0 );
+        QTRY_VERIFY ( other->loaded () && other->pageIndex () == 0 );
+        QCOMPARE ( w.pageIndex (), 1 );
+        other->close ();
+        QTRY_VERIFY ( !other );
+        w.activateWindow ();
+        c->setFocus ();
+        QTRY_VERIFY ( w.isActiveWindow () );
+        QTest::keyClick ( c, Qt::Key_F, Qt::AltModifier );
+        QTRY_VERIFY ( w.fileMenu->isVisible () );
+        w.fileMenu->close ();
+        w.close ();
+    }
+    void preciseZoomKeys ()
+    {
+        const auto config = dir.filePath ( "precision.ini" );
+        QSettings  settings ( config, QSettings::IniFormat );
+        settings.setValue ( "keys/zoomStepIn", "Shift++" );
+        settings.setValue ( "keys/zoomStepOut", "Shift+-" );
+        settings.setValue ( "keys/zoomReset", "Alt+0" );
+        settings.setValue ( "keys/panTopLeft", "Num+7" );
+        settings.setValue ( "keys/panBottomRight", "Num+3" );
+        settings.setValue ( "keys/panCenter", "Num+5" );
+        settings.setValue ( "keys/copyScaled", "Ctrl+Alt+C" );
+        settings.setValue ( "keys/copyFile", "Alt+C" );
+        Window w ( config );
+        w.resize ( 640, 480 );
+        w.show ();
+        w.open ( { first } );
+        QTRY_VERIFY ( w.loaded () );
+        auto c = w.surface ();
+        w.activateWindow ();
+        c->setFocus ();
+        QTRY_VERIFY ( w.isActiveWindow () );
+        QTest::keyClick ( c, Qt::Key_0 );
+        QTest::keyClick ( c, Qt::Key_Plus, Qt::ShiftModifier );
+        QTest::keyClick ( c, Qt::Key_Plus, Qt::ShiftModifier );
+        QTRY_VERIFY ( qAbs ( c->zoom () - 1.02 ) < .0001 );
+        QTest::keyClick ( c, Qt::Key_Minus, Qt::ShiftModifier );
+        QTRY_VERIFY ( qAbs ( c->zoom () - 1.01 ) < .0001 );
+        QTest::keyClick ( c, Qt::Key_0, Qt::AltModifier );
+        QCOMPARE ( c->mode (), Mode::Actual );
+        QCOMPARE ( c->zoom (), 1. );
+        c->actual ( 8. );
+        QTest::keyClick ( c, Qt::Key_7, Qt::KeypadModifier );
+        QCOMPARE ( c->position (), QPointF () );
+        QTest::keyClick ( c, Qt::Key_3, Qt::KeypadModifier );
+        const auto corner = c->position ();
+        QVERIFY ( corner.x () < 0 && corner.y () < 0 );
+        QTest::keyClick ( c, Qt::Key_5, Qt::KeypadModifier );
+        QCOMPARE ( c->position (), corner / 2 );
+        if ( qApp->platformName () == "offscreen" )
+        {
+            c->actual ( .5 );
+            QTRY_VERIFY ( qAbs ( c->zoom () - .5 ) < .0001 );
+            QTest::keyClick ( c, Qt::Key_C, Qt::ControlModifier | Qt::AltModifier );
+            QCOMPARE ( qApp->clipboard ()->image ().size (), QSize ( 180, 270 ) );
+            QTest::keyClick ( c, Qt::Key_C, Qt::AltModifier );
+            QCOMPARE ( qApp->clipboard ()->mimeData ()->urls (), QList<QUrl>{ QUrl::fromLocalFile ( first ) } );
+        }
         w.close ();
     }
     void staleResult ()
