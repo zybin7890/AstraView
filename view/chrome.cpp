@@ -37,6 +37,23 @@ namespace view
 {
 namespace
 {
+QString withShortcut ( const QString& label, const QAction* action )
+{
+    const auto key = action->shortcut ().toString ( QKeySequence::NativeText );
+    return key.isEmpty () ? label : label + " (" + key + ")";
+}
+void shortcutHint ( QAbstractButton* button, QAction* action, const QString& label )
+{
+    auto refresh = [ button, action, label ]
+    {
+        const auto tip = withShortcut ( label, action );
+        button->setToolTip ( tip );
+        button->setAccessibleName ( tip );
+    };
+    QObject::connect ( action, &QAction::changed, button, refresh );
+    refresh ();
+}
+
 // Some Qt versions treat a groove click as PageUp/PageDown even when the
 // style requests absolute positioning. Keep handle drags native and map
 // clicks on the track to the same range the handle can actually travel.
@@ -222,7 +239,8 @@ void Window::prepareChrome ()
     fileTitle->setAttribute ( Qt::WA_TransparentForMouseEvents );
     fileTitle->setSizePolicy ( QSizePolicy::Ignored, QSizePolicy::Preferred );
     line->addWidget ( fileTitle, 1 );
-    full           = new CaptionGlyph ( 0, "fullscreen", "全屏 (Alt+Enter)" );
+    full = new CaptionGlyph ( 0, "fullscreen", "全屏" );
+    shortcutHint ( full, actions[ "window" ], "全屏" );
     auto mini      = new CaptionGlyph ( 1, "minimize", "最小化" );
     maximizeButton = new CaptionGlyph ( 2, "maximize", "最大化" );
     auto quit      = new CaptionGlyph ( 3, "exit", "关闭" );
@@ -286,25 +304,27 @@ void Window::prepareChrome ()
     exifButton->setToolButtonStyle ( Qt::ToolButtonTextBesideIcon );
     exifButton->setIcon ( icon ( Glyph::Info ) );
     exifButton->setIconSize ( QSize ( 15, 15 ) );
+    shortcutHint ( exifButton, actions[ "exif" ], "显示或隐藏图片 / EXIF 信息" );
     connect ( exifButton, &QToolButton::clicked, this, &Window::toggleInfo );
     buttons->addStretch ();
-    barButton ( "bookmarkButton", "书签", 48, bookmarkMenu );
+    shortcutHint ( barButton ( "bookmarkButton", "书签", 48, bookmarkMenu ), actions[ "bookmarkPopup" ], "书签" );
     barButton ( "groupButton", "分组", 44, groupMenu );
-    barButton ( "zoomButton", "缩放", 46, zoomMenu );
+    shortcutHint ( barButton ( "zoomButton", "缩放", 46, zoomMenu ), actions[ "zoomPopup" ], "缩放" );
     auto hdr = barButton ( "hdrButton", "HDR", 59 );
     hdr->setIconSize ( QSize ( 18, 18 ) );
     hdr->setIcon ( icon ( Glyph::Hdr ) );
     hdr->setToolButtonStyle ( Qt::ToolButtonTextBesideIcon );
+    shortcutHint ( hdr, actions[ "hdr" ], "HDR" );
     connect ( hdr, &QToolButton::clicked, this, &Window::hdrInfo );
     auto imageButton = barButton ( "pictureButton", "图像", 73 );
     connect ( imageButton, &QToolButton::clicked, this, &Window::displayPopup );
     imageButton->setIconSize ( QSize ( 28, 18 ) );
     imageButton->setToolButtonStyle ( Qt::ToolButtonTextBesideIcon );
-    barButton ( "slideButton", "幻灯片放映", 82, slideMenu );
+    shortcutHint ( imageButton, actions[ "imagePopup" ], "图像" );
+    shortcutHint ( barButton ( "slideButton", "幻灯片放映", 82, slideMenu ), actions[ "slidePopup" ], "幻灯片放映" );
     barButton ( "copyButton", "复制到", 61, copyMenu );
     pinTop = barButton ( "pinTopButton", "", 31 );
-    pinTop->setAccessibleName ( "锁定菜单栏" );
-    pinTop->setToolTip ( "锁定菜单栏 (｀)" );
+    shortcutHint ( pinTop, actions[ "pinTop" ], "锁定菜单栏" );
     pinTop->setIcon ( icon ( Glyph::Pin ) );
     pinTop->setIconSize ( QSize ( 14, 14 ) );
     pinTop->setCheckable ( true );
@@ -340,17 +360,18 @@ void Window::prepareChrome ()
     {
         auto b = tool ( glyph, name, tip, 31 );
         b->setFocusPolicy ( Qt::NoFocus );
+        shortcutHint ( b, actions[ action ], tip );
         connect ( b, &QToolButton::clicked, actions[ action ], &QAction::trigger );
         controls->addWidget ( b );
         return b;
     };
-    cmd ( Glyph::Open, "openButton", "打开 (Ctrl+O)", "open" );
-    cmd ( Glyph::Grid, "selectButton", "选择图片 (Enter)", "select" );
+    cmd ( Glyph::Open, "openButton", "打开", "open" );
+    cmd ( Glyph::Grid, "selectButton", "选择图片", "select" );
     indexControl = new QPushButton;
     indexControl->setFixedSize ( 71, 28 );
     indexControl->setCursor ( Qt::PointingHandCursor );
     indexControl->setObjectName ( "counter" );
-    indexControl->setAccessibleName ( "选择图片" );
+    shortcutHint ( indexControl, actions[ "select" ], "选择图片" );
     connect ( indexControl, &QPushButton::clicked, this, &Window::selectPage );
     controls->addWidget ( indexControl );
     pageSlider = new PageSlider;
@@ -408,7 +429,19 @@ void Window::prepareChrome ()
     turnRight = tool ( Glyph::Forward, "nextButton", "下一张，右键向后 10 张", 33 );
     for ( auto b : { turnLeft, turnRight } )
     {
-        int delta = b == turnLeft ? -1 : 1;
+        int        delta   = b == turnLeft ? -1 : 1;
+        const auto page    = actions[ delta < 0 ? "previous" : "next" ];
+        const auto jump    = actions[ delta < 0 ? "previous10" : "next10" ];
+        auto       refresh = [ b, page, jump ]
+        {
+            const QString tip =
+                withShortcut ( page->text (), page ) + "\n" + withShortcut ( "右键" + jump->text (), jump );
+            b->setToolTip ( tip );
+            b->setAccessibleName ( tip );
+        };
+        connect ( page, &QAction::changed, b, refresh );
+        connect ( jump, &QAction::changed, b, refresh );
+        refresh ();
         b->setFocusPolicy ( Qt::NoFocus );
         b->setContextMenuPolicy ( Qt::CustomContextMenu );
         controls->addWidget ( b );
@@ -432,33 +465,23 @@ void Window::prepareChrome ()
         );
     }
     controls->addSpacing ( 5 );
-    cmd ( Glyph::Minus, "zoomOutButton", "缩小 (-)", "zoomOut" );
+    cmd ( Glyph::Minus, "zoomOutButton", "缩小", "zoomOut" );
     zoomControl = new QPushButton;
     zoomControl->setObjectName ( "zoomPercent" );
     zoomControl->setFixedSize ( 61, 28 );
     zoomControl->setCursor ( Qt::PointingHandCursor );
-    zoomControl->setAccessibleName ( "缩放比例" );
+    shortcutHint ( zoomControl, actions[ "zoomDialog" ], "缩放比例" );
     connect ( zoomControl, &QPushButton::clicked, this, &Window::showZoom );
     controls->addWidget ( zoomControl );
-    cmd ( Glyph::Plus, "zoomInButton", "放大 (+)", "zoomIn" );
-    cmd ( Glyph::Fit, "fitButton", "适合窗口 (9)", "mode0" );
-    cmd ( Glyph::RotateL, "rotateLeftButton", "逆时针旋转 (Alt+Left)", "rotateL" );
-    cmd ( Glyph::Rotate, "rotateRightButton", "顺时针旋转 (Alt+Right)", "rotateR" );
-    auto info    = cmd ( Glyph::Info, "infoButton", "图片 / EXIF 信息", "exif" );
-    auto details = actions[ "exif" ];
-    for ( auto button : { info, exif->findChild<QToolButton*> ( "exifClose" ) } )
-    {
-        auto updateHint = [ button, details, label = button->toolTip () ]
-        {
-            const auto key = details->shortcut ().toString ( QKeySequence::NativeText );
-            const auto tip = key.isEmpty () ? label : label + " (" + key + ")";
-            button->setToolTip ( tip );
-            button->setAccessibleName ( tip );
-        };
-        connect ( details, &QAction::changed, button, updateHint );
-        updateHint ();
-    }
-    pinBottom = cmd ( Glyph::Pin, "lockControls", "锁定控制栏 (~)", "pinBottom" );
+    cmd ( Glyph::Plus, "zoomInButton", "放大", "zoomIn" );
+    cmd ( Glyph::Fit, "fitButton", "适合窗口", "mode0" );
+    cmd ( Glyph::RotateL, "rotateLeftButton", "逆时针旋转", "rotateL" );
+    cmd ( Glyph::Rotate, "rotateRightButton", "顺时针旋转", "rotateR" );
+    cmd ( Glyph::Info, "infoButton", "图片 / EXIF 信息", "exif" );
+    shortcutHint ( exif->findChild<QToolButton*> ( "exifClose" ), actions[ "exif" ], "关闭" );
+    shortcutHint ( exif->findChild<QToolButton*> ( "exifCopy" ), actions[ "copyInfo" ], "复制图片 / EXIF 信息" );
+    shortcutHint ( exif->findChild<QPushButton*> ( "exifPrompts" ), actions[ "prompts" ], "查看生成提示词" );
+    pinBottom = cmd ( Glyph::Pin, "lockControls", "锁定控制栏", "pinBottom" );
     pinBottom->setIconSize ( QSize ( 15, 15 ) );
     pinBottom->setCheckable ( true );
     tinyTitle = label ( "", "background:rgba(20,20,20,168);color:white;font-size:13px;padding:4px 8px;" );
@@ -474,6 +497,9 @@ void Window::prepareChrome ()
     playFrame     = tool ( Glyph::Pause, "playFrame", "播放 / 暂停动画", 29 );
     auto previous = tool ( Glyph::PreviousFrame, "previousFrame", "上一帧 / 上一页", 29 );
     auto next     = tool ( Glyph::NextFrame, "nextFrame", "下一帧 / 下一页", 29 );
+    shortcutHint ( previous, actions[ "framePrev" ], "上一帧 / 上一页" );
+    shortcutHint ( next, actions[ "frameNext" ], "下一帧 / 下一页" );
+    connect ( actions[ "framePlay" ], &QAction::changed, this, &Window::updateMovieState );
     frames->addWidget ( previous );
     frames->addWidget ( playFrame );
     frames->addWidget ( next );
@@ -553,7 +579,9 @@ void Window::refreshBars ()
     indexControl->setFixedWidth ( qBound ( 71, target, width () >= 640 ? 120 : 82 ) );
     zoomControl->setEnabled ( loaded () );
     commands->findChild<QToolButton*> ( "exifButton" )->setVisible ( current >= 0 && width () >= 560 );
-    maximizeButton->setToolTip ( isMaximized () ? "还原" : "最大化" );
+    const QString maximizeLabel = isMaximized () || isFullScreen () ? "还原" : "最大化";
+    maximizeButton->setToolTip ( withShortcut ( maximizeLabel, actions[ "maximize" ] ) );
+    maximizeButton->setAccessibleName ( maximizeButton->toolTip () );
 }
 void Window::rearrange ()
 {

@@ -13,6 +13,7 @@
 #include <QStyle>
 #include <QtConcurrentRun>
 #include <QWheelEvent>
+#include <utility>
 
 namespace view
 {
@@ -60,6 +61,18 @@ Canvas::Canvas ( QWidget* parent )
     setFocusPolicy ( Qt::StrongFocus );
     setMouseTracking ( true );
     setAttribute ( Qt::WA_OpaquePaintEvent, true );
+    singleClick.setSingleShot ( true );
+    singleClick.setTimerType ( Qt::PreciseTimer );
+    connect (
+        &singleClick,
+        &QTimer::timeout,
+        this,
+        [ this ]
+        {
+            if ( isVisible () && !cropMode && !pendingClick.isEmpty () )
+                emit mouseCommand ( std::exchange ( pendingClick, {} ), clickPosition );
+        }
+    );
     checks = QPixmap ( 20, 20 );
     checks.fill ( QColor ( "#303338" ) );
     QPainter checker ( &checks );
@@ -247,6 +260,8 @@ void Canvas::setMode ( Mode mode )
 }
 void Canvas::setPrefs ( ViewPrefs value )
 {
+    cancelClick ();
+    wheelRemainder = 0.;
     bool needAlign =
         prefs.stretch != value.stretch || prefs.comicWidth != value.comicWidth || prefs.comicGap != value.comicGap;
     bool needBackdrop = prefs.background != value.background;
@@ -546,6 +561,7 @@ QPointF Canvas::toPhoto ( QPointF pos ) const
 }
 void Canvas::setCropping ( bool enabled )
 {
+    cancelClick ();
     cropMode = enabled;
     cornerA = cornerB = {};
     selecting         = false;
@@ -741,22 +757,50 @@ int Canvas::edgeAt ( QPointF pos ) const
         return 0;
     return qAbs ( pos.x () - 30 ) < 23 ? -1 : qAbs ( pos.x () - width () + 30 ) < 23 ? 1 : 0;
 }
+void Canvas::cancelClick ()
+{
+    singleClick.stop ();
+    pendingClick.clear ();
+    clickCandidate = false;
+}
+QString Canvas::leftClickAction ( QPointF p ) const
+{
+    if ( prefs.clickSides && width () >= 400 )
+    {
+        if ( p.x () < width () / 8. )
+            return view == Mode::PairRtl ? "next" : "previous";
+        if ( p.x () >= width () * 7. / 8. )
+            return view == Mode::PairRtl ? "previous" : "next";
+    }
+    return prefs.mouseBindings.value (
+        MouseInput::Left,
+        prefs.clickControls ? QString ( "toggleControls" ) : QString ()
+    );
+}
 void Canvas::mousePressEvent ( QMouseEvent* e )
 {
     setFocus ( Qt::MouseFocusReason );
+    cancelClick ();
+    auto button = [ this, e ] ( MouseInput key, const QString& fallback )
+    {
+        emit mouseCommand ( prefs.mouseBindings.value ( key, fallback ), e->position () );
+    };
     if ( e->button () == Qt::RightButton )
     {
-        emit openMenu ( e->globalPosition ().toPoint () );
+        button ( MouseInput::Right, "contextPopup" );
         return;
     }
     if ( e->button () == Qt::BackButton || e->button () == Qt::ForwardButton )
     {
-        emit step ( e->button () == Qt::BackButton ? -1 : 1 );
+        if ( e->button () == Qt::BackButton )
+            button ( MouseInput::Back, "previous" );
+        else
+            button ( MouseInput::Forward, "next" );
         return;
     }
     if ( e->button () == Qt::MiddleButton )
     {
-        emit requestMode ( qAbs ( zoom () - 1 ) < .001 ? Mode::Fit : Mode::Actual );
+        button ( MouseInput::Middle, "toggleSize" );
         return;
     }
     if ( e->button () != Qt::LeftButton )
@@ -772,7 +816,7 @@ void Canvas::mousePressEvent ( QMouseEvent* e )
     }
     if ( showArrows && edgeAt ( down ) )
     {
-        emit step ( edgeAt ( down ) );
+        emit step ( edgeAt ( down ) * ( view == Mode::PairRtl ? -1 : 1 ) );
         return;
     }
     if ( navigator.contains ( down ) )
@@ -781,7 +825,10 @@ void Canvas::mousePressEvent ( QMouseEvent* e )
         moveMap ( down );
         return;
     }
-    drag = true;
+    drag             = true;
+    clickPosition    = down;
+    const auto click = leftClickAction ( down );
+    clickCandidate   = !images.isEmpty () && e->modifiers () == Qt::NoModifier && !click.isEmpty () && click != "none";
     if ( extent.width () * scale > width () || extent.height () * scale > height () )
         setCursor ( Qt::ClosedHandCursor );
 }
@@ -802,6 +849,12 @@ void Canvas::mouseMoveEvent ( QMouseEvent* e )
     }
     if ( drag )
     {
+        if ( clickCandidate )
+        {
+            if ( ( pos - clickPosition ).manhattanLength () < QApplication::startDragDistance () )
+                return;
+            clickCandidate = false;
+        }
         pan ( pos - down );
         down = pos;
         return;
@@ -828,7 +881,9 @@ void Canvas::mouseReleaseEvent ( QMouseEvent* e )
 {
     if ( e->button () != Qt::LeftButton )
         return;
-    drag = mapDrag = selecting = false;
+    const bool clicked = drag && clickCandidate && rect ().contains ( e->position ().toPoint () )
+                      && ( e->position () - clickPosition ).manhattanLength () < QApplication::startDragDistance ();
+    drag = mapDrag = selecting = clickCandidate = false;
     if ( cropMode )
     {
         cornerB = toPhoto ( e->position () );
@@ -836,14 +891,24 @@ void Canvas::mouseReleaseEvent ( QMouseEvent* e )
         update ();
     }
     else
+    {
         unsetCursor ();
+        if ( clicked )
+        {
+            // A double-click first delivers an ordinary click. Wait for the system interval before dispatching.
+            pendingClick = leftClickAction ( clickPosition );
+            singleClick.start ( QApplication::doubleClickInterval () );
+        }
+    }
 }
 void Canvas::mouseDoubleClickEvent ( QMouseEvent* e )
 {
-    if ( e->button () == Qt::LeftButton && !cropMode && !edgeAt ( e->position () ) )
+    cancelClick ();
+    if ( e->button () == Qt::LeftButton && !cropMode && !edgeAt ( e->position () )
+         && !navigator.contains ( e->position () ) )
     {
         drag = false;
-        emit toggleFullscreen ();
+        emit mouseCommand ( prefs.mouseBindings.value ( MouseInput::DoubleLeft, "window" ), e->position () );
     }
 }
 void Canvas::leaveEvent ( QEvent* )
@@ -863,7 +928,22 @@ void Canvas::wheelEvent ( QWheelEvent* e )
         return;
     }
     e->accept ();
-    const bool ctrl = e->modifiers ().testFlag ( Qt::ControlModifier );
+    cancelClick ();
+    const bool ctrl    = e->modifiers ().testFlag ( Qt::ControlModifier );
+    const auto binding = prefs.mouseBindings.value ( delta > 0 ? MouseInput::WheelUp : MouseInput::WheelDown );
+    if ( !cropMode && e->modifiers () == Qt::NoModifier && !binding.isEmpty () )
+    {
+        if ( e->phase () == Qt::ScrollBegin || delta * wheelRemainder < 0 )
+            wheelRemainder = 0.;
+        wheelRemainder += delta;
+        if ( std::abs ( wheelRemainder ) >= 1. )
+        {
+            wheelRemainder = std::fmod ( wheelRemainder, 1. );
+            emit mouseCommand ( binding, e->position () );
+        }
+        return;
+    }
+    wheelRemainder = 0.;
     if ( !ctrl && ( view == Mode::Scroll || view == Mode::Width ) )
     {
         pan ( { 0, e->pixelDelta ().isNull () ? delta * height () * .17 : double ( e->pixelDelta ().y () ) } );
@@ -877,6 +957,12 @@ void Canvas::wheelEvent ( QWheelEvent* e )
 }
 bool Canvas::event ( QEvent* e )
 {
+    if ( e->type () == QEvent::Hide || e->type () == QEvent::WindowDeactivate || e->type () == QEvent::FocusOut )
+    {
+        cancelClick ();
+        drag = mapDrag = selecting = false;
+        wheelRemainder             = 0.;
+    }
     if ( e->type () == QEvent::NativeGesture )
     {
         auto* g = static_cast<QNativeGestureEvent*> ( e );

@@ -73,7 +73,7 @@ void fixture ( const QString& path, QColor c, QSize size = { 360, 540 } )
     p.end ();
     QVERIFY2 ( img.save ( path ), qPrintable ( path ) );
 }
-void snapshot ( QWidget* widget, const QString& file, QWidget* overlay = nullptr )
+void snapshot ( QWidget* widget, const QString& file, QWidget* overlay = nullptr, bool nativePixels = false )
 {
     auto directory = qEnvironmentVariable ( "ASTRA_VIEW_SHOTS" );
     if ( directory.isEmpty () || !widget )
@@ -85,7 +85,7 @@ void snapshot ( QWidget* widget, const QString& file, QWidget* overlay = nullptr
         QPainter painter ( &screen );
         painter.drawPixmap ( widget->mapFromGlobal ( overlay->mapToGlobal ( QPoint () ) ), overlay->grab () );
     }
-    if ( screen.devicePixelRatio () > 1. )
+    if ( !nativePixels && screen.devicePixelRatio () > 1. )
         screen = screen.scaled ( widget->size (), Qt::KeepAspectRatio, Qt::SmoothTransformation );
     QVERIFY ( screen.save ( QDir ( directory ).filePath ( file + ".png" ) ) );
 }
@@ -1434,6 +1434,306 @@ private slots:
         QVERIFY ( !saved.value ( "previewUpdates", true ).toBool () );
         reopened.close ();
     }
+    void mouseSettings ()
+    {
+        const auto path = dir.filePath ( "mouse-settings.ini" );
+        auto       edit = [] ( Window& w, bool apply )
+        {
+            bool   success = false;
+            QTimer inspect;
+            connect (
+                &inspect,
+                &QTimer::timeout,
+                &w,
+                [ & ]
+                {
+                    auto dlg = qobject_cast<QDialog*> ( qApp->activeModalWidget () );
+                    if ( !dlg )
+                        return;
+                    inspect.stop ();
+                    auto mouseTab = dlg->findChild<QToolButton*> ( "settingsTab5" );
+                    auto keyTab   = dlg->findChild<QToolButton*> ( "settingsTab4" );
+                    auto controls = dlg->findChild<QCheckBox*> ( "clickControls" );
+                    auto left     = dlg->findChild<QComboBox*> ( "mouse_left" );
+                    auto right    = dlg->findChild<QComboBox*> ( "mouse_right" );
+                    auto table    = dlg->findChild<QTableWidget*> ();
+                    auto keyInput = dlg->findChild<QKeySequenceEdit*> ();
+                    auto change   = dlg->findChild<QPushButton*> ( "shortcutChange" );
+                    auto remove   = dlg->findChild<QPushButton*> ( "shortcutRemove" );
+                    auto ok       = dlg->findChild<QPushButton*> ( "settingsApply" );
+                    if ( !mouseTab || !keyTab || !controls || !left || !right || !table || !keyInput || !change
+                         || !remove || !ok )
+                        return dlg->reject ();
+                    QTest::mouseClick ( mouseTab, Qt::LeftButton );
+                    QCoreApplication::processEvents ( QEventLoop::ExcludeUserInputEvents );
+                    if ( !controls->isVisible () || !controls->isEnabled () || left->currentIndex () != 0 )
+                        return dlg->reject ();
+                    if ( apply )
+                        snapshot ( dlg, "mouse-defaults", nullptr, true );
+                    QTest::mouseClick ( controls, Qt::LeftButton );
+                    QTest::keyClick ( left, Qt::Key_Down );
+                    if ( controls->isEnabled () || left->currentData ().toString () != "none" )
+                        return dlg->reject ();
+                    QTest::keyClick ( left, Qt::Key_Home );
+                    if ( !controls->isEnabled () )
+                        return dlg->reject ();
+                    if ( apply )
+                    {
+                        right->showPopup ();
+                        const auto view   = right->view ();
+                        const auto target = right->model ()->index ( right->findData ( "exif" ), 0 );
+                        if ( !target.isValid () || !QTest::qWaitForWindowExposed ( view->window () ) )
+                        {
+                            right->hidePopup ();
+                            return dlg->reject ();
+                        }
+                        view->scrollTo ( target, QAbstractItemView::PositionAtCenter );
+                        QCoreApplication::processEvents ( QEventLoop::ExcludeUserInputEvents );
+                        snapshot ( view->window (), "mouse-actions", nullptr, true );
+                        QTest::mouseClick (
+                            view->viewport (),
+                            Qt::LeftButton,
+                            {},
+                            view->visualRect ( target ).center ()
+                        );
+                        if ( !QTest::qWaitFor (
+                                 [ right ]
+                                 {
+                                     return right->currentData ().toString () == "exif";
+                                 },
+                                 1200
+                             ) )
+                        {
+                            right->hidePopup ();
+                            return dlg->reject ();
+                        }
+                        QTest::qWait ( 130 );
+                        snapshot ( dlg, "mouse-settings", nullptr, true );
+                    }
+                    else
+                        right->setCurrentIndex ( 0 );
+                    QTest::mouseClick ( keyTab, Qt::LeftButton );
+                    int updated = 0;
+                    for ( int row = 0; row < table->rowCount (); ++row )
+                    {
+                        const auto id = table->item ( row, 0 )->data ( Qt::UserRole ).toString ();
+                        if ( id != "contextPopup" && id != "rotateL" && id != "open" )
+                            continue;
+                        table->setCurrentCell ( row, 0 );
+                        if ( !apply || id == "open" )
+                            QTest::mouseClick ( remove, Qt::LeftButton );
+                        else
+                        {
+                            keyInput->setKeySequence (
+                                QKeySequence ( id == "contextPopup" ? "Ctrl+Shift+F10" : "Ctrl+Shift+F9" )
+                            );
+                            QTest::mouseClick ( change, Qt::LeftButton );
+                        }
+                        ++updated;
+                    }
+                    success = updated == 3;
+                    if ( apply )
+                        QTest::mouseClick ( ok, Qt::LeftButton );
+                    else
+                        QTest::keyClick ( dlg, Qt::Key_Escape );
+                }
+            );
+            inspect.start ( 40 );
+            w.options ();
+            return success;
+        };
+        {
+            Window w ( path );
+            w.show ();
+            QVERIFY ( edit ( w, true ) );
+            QVERIFY ( w.prefs.canvas.clickControls );
+            QCOMPARE ( w.prefs.canvas.mouseBindings.value ( MouseInput::Right ), "exif" );
+            QVERIFY ( edit ( w, false ) );
+            QVERIFY ( w.prefs.canvas.clickControls );
+            QCOMPARE ( w.prefs.canvas.mouseBindings.value ( MouseInput::Right ), "exif" );
+            w.close ();
+        }
+        Window w ( path );
+        w.show ();
+        w.open ( { first } );
+        QTRY_VERIFY ( w.loaded () );
+        w.activateWindow ();
+        auto c = w.surface ();
+        c->setFocus ();
+        QTRY_VERIFY ( c->hasFocus () );
+        QVERIFY ( w.prefs.canvas.clickControls );
+        QCOMPARE ( w.prefs.canvas.mouseBindings.size (), 1 );
+        auto rotate = w.findChild<QToolButton*> ( "rotateLeftButton" );
+        auto open   = w.findChild<QToolButton*> ( "openButton" );
+        QVERIFY ( rotate && open );
+        QCOMPARE ( open->toolTip (), "打开" );
+        QCOMPARE (
+            rotate->toolTip (),
+            "逆时针旋转 (" + QKeySequence ( "Ctrl+Shift+F9" ).toString ( QKeySequence::NativeText ) + ")"
+        );
+        QCOMPARE ( rotate->toolTip (), rotate->accessibleName () );
+        QTest::mouseClick ( c, Qt::RightButton );
+        QTRY_VERIFY ( w.exif->isVisible () && !w.contextMenu->isVisible () );
+        QTest::mouseClick ( c, Qt::RightButton );
+        QTRY_VERIFY ( !w.exif->isVisible () );
+        auto key = QKeySequence ( "Ctrl+Shift+F10" );
+        QTest::keySequence ( c, key );
+        QTRY_VERIFY ( w.contextMenu->isVisible () );
+        snapshot ( w.contextMenu, "context-by-key", nullptr, true );
+        QTest::keyClick ( w.contextMenu, Qt::Key_Escape );
+        QTRY_VERIFY ( !w.contextMenu->isVisible () );
+        w.actions[ "contextPopup" ]->setShortcuts ( QList<QKeySequence>{} );
+        QTest::keySequence ( c, key );
+        QVERIFY ( !w.contextMenu->isVisible () );
+        w.actions[ "rotateL" ]->setShortcuts ( QList<QKeySequence>{} );
+        QCOMPARE ( rotate->toolTip (), "逆时针旋转" );
+        const QKeySequence jump ( "Ctrl+Shift+F8" );
+        w.actions[ "previous10" ]->setShortcut ( jump );
+        QVERIFY ( w.turnLeft->toolTip ().contains ( jump.toString ( QKeySequence::NativeText ) ) );
+        w.actions[ "previous10" ]->setShortcuts ( QList<QKeySequence>{} );
+        QVERIFY ( !w.turnLeft->toolTip ().contains ( jump.toString ( QKeySequence::NativeText ) ) );
+        w.actions[ "pinBottom" ]->setShortcuts ( QList<QKeySequence>{} );
+        QCOMPARE ( w.pinBottom->toolTip (), "锁定控制栏" );
+        w.close ();
+    }
+    void canvasGestures ()
+    {
+        Window w ( dir.filePath ( "clicks.ini" ) );
+        w.resize ( 853, 730 );
+        auto  c                                       = w.surface ();
+        auto& prefs                                   = w.prefs.canvas;
+        prefs.animation                               = false;
+        prefs.clickControls                           = true;
+        prefs.clickSides                              = true;
+        prefs.mouseBindings[ MouseInput::DoubleLeft ] = "exif";
+        c->setPrefs ( prefs );
+        w.show ();
+        w.open ( { first } );
+        QTRY_VERIFY ( w.loaded () );
+        w.activateWindow ();
+        c->setFocus ();
+        QTRY_VERIFY ( c->hasFocus () );
+        w.popBar ( false, false );
+        const auto center = c->rect ().center ();
+        const auto area   = c->geometry ();
+        QTest::mouseClick ( c, Qt::LeftButton, {}, center );
+        QTRY_VERIFY ( w.top->isVisible () && w.bottom->isVisible () );
+        QVERIFY ( !w.prefs.lockTop && !w.prefs.lockBottom );
+        QCOMPARE ( c->geometry (), area );
+        snapshot ( &w, "click-controls", nullptr, true );
+        QTest::mouseClick ( c, Qt::LeftButton, {}, center );
+        QTRY_VERIFY ( !w.top->isVisible () && !w.bottom->isVisible () );
+        QSignalSpy controls ( w.actions[ "toggleControls" ], &QAction::triggered );
+        QTest::mouseClick ( c, Qt::LeftButton, {}, center );
+        QTest::mouseDClick ( c, Qt::LeftButton, {}, center );
+        QTRY_VERIFY ( w.exif->isVisible () );
+        QTest::qWait ( QApplication::doubleClickInterval () + 50 );
+        QCOMPARE ( controls.count (), 0 );
+        QVERIFY ( !w.isFullScreen () );
+        w.toggleInfo ();
+        c->zoomAt ( 3., center );
+        const auto previous = c->position ();
+        const auto end      = center - QPoint ( 64, 55 );
+        QTest::mousePress ( c, Qt::LeftButton, {}, center );
+        QMouseEvent move ( QEvent::MouseMove, end, c->mapToGlobal ( end ), Qt::NoButton, Qt::LeftButton, {} );
+        QCoreApplication::sendEvent ( c, &move );
+        QTest::mouseRelease ( c, Qt::LeftButton, {}, end );
+        QVERIFY ( c->position () != previous );
+        QTest::qWait ( QApplication::doubleClickInterval () + 50 );
+        QCOMPARE ( controls.count (), 0 );
+        c->setCropping ( true );
+        QTest::mousePress ( c, Qt::LeftButton, {}, center );
+        QTest::mouseRelease ( c, Qt::LeftButton, {}, end );
+        QVERIFY ( !c->selection ().isEmpty () );
+        c->setCropping ( false );
+        QTest::mouseClick ( c, Qt::LeftButton, {}, { c->width () - 55, 170 } );
+        QTRY_VERIFY ( w.loaded () && w.pageIndex () == 1 );
+        const auto sample = qEnvironmentVariable ( "ASTRA_VIEW_FIXTURE" );
+        if ( !sample.isEmpty () && !qEnvironmentVariableIsEmpty ( "ASTRA_VIEW_SHOTS" ) )
+        {
+            w.resize ( QSize ( 853, 1035 ).boundedTo ( w.screen ()->availableGeometry ().size () - QSize ( 20, 20 ) ) );
+            w.open ( { sample } );
+            QTRY_VERIFY ( w.loaded () && w.fileLabel () == QFileInfo ( sample ).fileName () );
+            w.popBar ( false, false );
+            QTest::qWait ( 200 );
+            snapshot ( &w, "canvas-before", nullptr, true );
+            const auto target = c->rect ().center ();
+            QTest::mouseClick ( c, Qt::LeftButton, {}, target );
+            QTRY_VERIFY ( w.top->isVisible () && w.bottom->isVisible () );
+            snapshot ( &w, "canvas-after", nullptr, true );
+            controls.clear ();
+        }
+        QTest::mouseClick ( c, Qt::LeftButton, {}, center );
+        w.close ();
+        QTest::qWait ( QApplication::doubleClickInterval () + 50 );
+        QCOMPARE ( controls.count (), 0 );
+    }
+    void mouseNavigationAndAnimation ()
+    {
+        const auto path = dir.filePath ( "pointer-input.ini" );
+        {
+            QSettings cfg ( path, QSettings::IniFormat );
+            cfg.setValue ( "mouse/left", "next" );
+            cfg.setValue ( "mouse/back", "none" );
+            cfg.setValue ( "mouse/forward", "previous" );
+            cfg.setValue ( "mouse/middle", "framePlay" );
+            cfg.setValue ( "mouse/wheelDown", "next" );
+            cfg.setValue ( "mouse/wheelUp", "previous" );
+            cfg.setValue ( "mouse/right", "unknown" );
+        }
+        Window w ( path );
+        w.show ();
+        w.open ( { first } );
+        QTRY_VERIFY ( w.loaded () );
+        w.activateWindow ();
+        auto c = w.surface ();
+        c->setFocus ();
+        QTRY_VERIFY ( c->hasFocus () );
+        QTest::mouseClick ( c, Qt::RightButton );
+        QTRY_VERIFY ( w.contextMenu->isVisible () );
+        QTest::keyClick ( w.contextMenu, Qt::Key_Escape );
+        QTRY_VERIFY ( !w.contextMenu->isVisible () );
+        w.activateWindow ();
+        c->setFocus ();
+        QTRY_VERIFY ( c->hasFocus () );
+        QTest::mouseClick ( c, Qt::LeftButton );
+        QTRY_VERIFY ( w.loaded () && w.pageIndex () == 1 );
+        QTest::mouseClick ( c, Qt::BackButton );
+        QCOMPARE ( w.pageIndex (), 1 );
+        QTest::mouseClick ( c, Qt::ForwardButton );
+        QTRY_VERIFY ( w.loaded () && w.pageIndex () == 0 );
+        const auto wheel = [ c ] ( int steps, Qt::KeyboardModifiers mods = {} )
+        {
+            const auto  center = c->rect ().center ();
+            QWheelEvent ev ( center, c->mapToGlobal ( center ), {}, { 0, steps }, {}, mods, Qt::NoScrollPhase, false );
+            QCoreApplication::sendEvent ( c, &ev );
+        };
+        wheel ( -60 );
+        QCOMPARE ( w.pageIndex (), 0 );
+        wheel ( -60 );
+        QTRY_VERIFY ( w.loaded () && w.pageIndex () == 1 );
+        const auto before = c->zoom ();
+        wheel ( 120, Qt::ControlModifier );
+        QTRY_VERIFY ( c->zoom () > before * 1.19 );
+        QCOMPARE ( w.pageIndex (), 1 );
+        wheel ( 120 );
+        QTRY_VERIFY ( w.loaded () && w.pageIndex () == 0 );
+        QFile gif ( dir.filePath ( "pointer.gif" ) );
+        QVERIFY ( gif.open ( QIODevice::WriteOnly ) );
+        QCOMPARE ( gif.write ( gifData () ), gifData ().size () );
+        gif.close ();
+        w.open ( { gif.fileName () } );
+        QTRY_VERIFY ( w.loaded () && w.movie && w.movie->state () == QMovie::Running );
+        QTest::mouseClick ( c, Qt::MiddleButton );
+        QCOMPARE ( w.movie->state (), QMovie::Paused );
+        auto frame = w.movie->currentFrameNumber ();
+        QTest::mouseClick ( w.findChild<QToolButton*> ( "nextFrame" ), Qt::LeftButton );
+        QTRY_VERIFY ( w.movie->currentFrameNumber () != frame );
+        QCOMPARE ( w.movie->state (), QMovie::Paused );
+        QTest::mouseClick ( c, Qt::MiddleButton );
+        QTRY_VERIFY ( w.movie->state () == QMovie::Running );
+        w.close ();
+    }
     void exifShortcut_data ()
     {
         QTest::addColumn<QString> ( "binding" );
@@ -2109,7 +2409,7 @@ private slots:
                     QTest::mouseClick ( b, Qt::LeftButton );
                     if ( pages->currentIndex () != i )
                         checked = false;
-                    if ( i == 1 || i == 4 )
+                    if ( i == 1 || i == 4 || i == 5 )
                         snapshot ( dlg, "settings-" + QString::number ( i ) );
                 }
                 QTest::mouseClick ( apply, Qt::LeftButton );

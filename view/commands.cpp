@@ -145,6 +145,43 @@ void Window::prepareActions ()
         }
     );
     act (
+        "contextPopup",
+        "右键菜单",
+        {},
+        [ this ]
+        {
+            popup ( canvas->mapToGlobal ( canvas->rect ().center () ) );
+        }
+    );
+    act (
+        "toggleControls",
+        "显示或隐藏标题栏和控制栏",
+        {},
+        [ this ]
+        {
+            const bool reveal = !topVisible || !bottomVisible;
+            popBar ( reveal, reveal );
+        }
+    );
+    act (
+        "toggleSize",
+        "原始大小 / 适合窗口",
+        {},
+        [ this ]
+        {
+            mode ( qAbs ( canvas->zoom () - 1 ) < .001 ? Mode::Fit : Mode::Actual );
+        }
+    );
+    act (
+        "maximize",
+        "最大化 / 还原",
+        {},
+        [ this ]
+        {
+            maximizeButton->click ();
+        }
+    );
+    act (
         "open",
         "打开…",
         { "Ctrl+O" },

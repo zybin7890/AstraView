@@ -1,6 +1,7 @@
 #pragma once
 #include <optional>
 #include <QColorSpace>
+#include <QHash>
 #include <QImage>
 #include <QRectF>
 #include <QTimer>
@@ -42,15 +43,28 @@ enum class Sampling
     Lanczos,
     Pixel
 };
+enum class MouseInput
+{
+    Left,
+    DoubleLeft,
+    Middle,
+    Right,
+    Back,
+    Forward,
+    WheelUp,
+    WheelDown
+};
 struct ViewPrefs
 {
-    Backdrop background = Backdrop::Dark;
-    Alpha    alpha      = Alpha::Grid;
-    Sampling sampling   = Sampling::Bicubic;
-    bool     stretch = true, wheelTurn = false, animation = true, map = true, arrows = true;
-    int      comicWidth = 0, comicGap = 0;
-    int      filter = 1, sharpness = 20;
-    bool     lockZoom = false;
+    Backdrop                   background = Backdrop::Dark;
+    Alpha                      alpha      = Alpha::Grid;
+    Sampling                   sampling   = Sampling::Bicubic;
+    bool                       stretch = true, wheelTurn = false, animation = true, map = true, arrows = true;
+    int                        comicWidth = 0, comicGap = 0;
+    int                        filter = 1, sharpness = 20;
+    bool                       lockZoom      = false;
+    bool                       clickControls = false, clickSides = false;
+    QHash<MouseInput, QString> mouseBindings;
 };
 
 class Canvas final : public QWidget
@@ -69,6 +83,7 @@ public:
     }
     void fail ( const QString& error );
     void setSpinner ( bool );
+    void cancelClick ();
     void setCropping ( bool );
     bool cropping () const
     {
@@ -112,10 +127,8 @@ signals:
     void scaleChanged ();
     void step ( int delta );
     void continued ( int delta, double offset );
-    void toggleFullscreen ();
-    void requestMode ( Mode mode );
     void movePointer ( QPoint pos );
-    void openMenu ( QPoint global );
+    void mouseCommand ( QString id, QPointF position );
     void cropReady ( bool ready );
     void selectArea ();
 
@@ -151,6 +164,11 @@ private:
     ViewPrefs         prefs;
     QVariantAnimation easing;
     QTimer            refine, toastTimer, spinnerTimer, hideArrows;
+    QTimer            singleClick;
+    QPointF           clickPosition;
+    QString           pendingClick;
+    bool              clickCandidate = false;
+    double            wheelRemainder = 0.;
     int               spinner = 0, arrow = 0, overlayInset = 0;
     qint64            revision = 0;
     bool              drag = false, mapDrag = false, cropMode = false, selecting = false;
@@ -170,6 +188,7 @@ private:
     QPointF           toPhoto ( QPointF pos ) const;
     void              moveMap ( QPointF pos );
     int               edgeAt ( QPointF ) const;
+    QString           leftClickAction ( QPointF ) const;
     void              paintMap ( QPainter& );
     void              paintArrows ( QPainter& );
     void              paintBubble ( QPainter&, const QString& msg, int y );

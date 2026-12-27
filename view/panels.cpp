@@ -46,7 +46,7 @@ InfoOverlay::InfoOverlay ( QWidget* parent )
     };
     connect ( add ( Glyph::Close, "exifClose", "关闭", 0 ), &QToolButton::clicked, this, &InfoOverlay::dismiss );
     connect (
-        add ( Glyph::Copy, "exifCopy", "复制图片 / EXIF 信息 (Ctrl+Shift+C)", 43 ),
+        add ( Glyph::Copy, "exifCopy", "复制图片 / EXIF 信息", 43 ),
         &QToolButton::clicked,
         this,
         &InfoOverlay::copy
@@ -59,7 +59,7 @@ InfoOverlay::InfoOverlay ( QWidget* parent )
     );
     promptButton = new QPushButton ( "生成提示词", this );
     promptButton->setObjectName ( "exifPrompts" );
-    promptButton->setToolTip ( "查看生成提示词 (Alt+P)" );
+    promptButton->setToolTip ( "查看生成提示词" );
     promptButton->setGeometry ( 126, 0, 101, 30 );
     promptButton->setCursor ( Qt::PointingHandCursor );
     promptButton->setStyleSheet (

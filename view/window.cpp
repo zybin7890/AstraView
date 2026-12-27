@@ -148,9 +148,23 @@ Window::Window ( const QString& config, QWidget* parent )
                 request ( current + delta, false, offset );
         }
     );
-    connect ( canvas, &Canvas::toggleFullscreen, this, &Window::fullscreen );
-    connect ( canvas, &Canvas::requestMode, this, &Window::mode );
-    connect ( canvas, &Canvas::openMenu, this, &Window::popup );
+    connect (
+        canvas,
+        &Canvas::mouseCommand,
+        this,
+        [ this ] ( const QString& id, QPointF pos )
+        {
+            // Keyboard arrows pan a zoomed image. A navigation button always turns a page.
+            if ( id == "next" || id == "previous" )
+                turn ( id == "next" ? 1 : -1 );
+            else if ( id == "contextPopup" )
+                popup ( canvas->mapToGlobal ( pos.toPoint () ) );
+            else if ( id == "zoomIn" || id == "zoomOut" )
+                canvas->zoomAt ( id == "zoomIn" ? 1.2 : 1. / 1.2, pos );
+            else if ( auto action = actions.value ( id ); action && action->isEnabled () )
+                action->trigger ();
+        }
+    );
     connect ( canvas, &Canvas::scaleChanged, this, &Window::updateTitle );
     connect ( strip, &Filmstrip::jump, this, &Window::navigate );
     connect ( strip, &Filmstrip::grid, this, &Window::selectPage );
@@ -318,7 +332,10 @@ void Window::setBusy ( bool value )
 {
     busy = value;
     if ( busy )
+    {
+        canvas->cancelClick ();
         busyTimer.start ();
+    }
     else
     {
         busyTimer.stop ();
@@ -1172,7 +1189,9 @@ void Window::updateMovieState ()
 {
     bool playing = movie && movie->state () == QMovie::Running;
     playFrame->setIcon ( icon ( playing ? Glyph::Pause : Glyph::Play ) );
-    playFrame->setToolTip ( playing ? "暂停动画" : "播放动画" );
+    const auto    key   = actions[ "framePlay" ]->shortcut ().toString ( QKeySequence::NativeText );
+    const QString label = playing ? "暂停动画" : "播放动画";
+    playFrame->setToolTip ( key.isEmpty () ? label : label + " (" + key + ")" );
     playFrame->setAccessibleName ( playFrame->toolTip () );
 }
 void Window::rememberPosition ()

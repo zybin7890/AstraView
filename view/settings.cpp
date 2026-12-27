@@ -52,6 +52,62 @@ namespace view
 {
 namespace
 {
+struct MouseChoice
+{
+    MouseInput  input;
+    const char* key;
+    const char* label;
+    const char* fallback;
+};
+constexpr MouseChoice mouseChoices[]{
+    { MouseInput::Left, "left", "单击左键", "跟随上方设置" },
+    { MouseInput::DoubleLeft, "doubleLeft", "双击左键", "全屏" },
+    { MouseInput::Middle, "middle", "中键", "原始大小 / 适合窗口" },
+    { MouseInput::Right, "right", "右键", "右键菜单" },
+    { MouseInput::Back, "back", "后退侧键", "上一张图片" },
+    { MouseInput::Forward, "forward", "前进侧键", "下一张图片" },
+    { MouseInput::WheelUp, "wheelUp", "滚轮向上", "跟随滚轮设置" },
+    { MouseInput::WheelDown, "wheelDown", "滚轮向下", "跟随滚轮设置" },
+};
+// Only allow direct viewing commands. A stray button or wheel tick must never delete or move a file.
+const QStringList mouseCommands{
+    "none",
+    "contextPopup",
+    "toggleControls",
+    "window",
+    "maximize",
+    "toggleSize",
+    "next",
+    "previous",
+    "first",
+    "last",
+    "next10",
+    "previous10",
+    "select",
+    "strip",
+    "zoomIn",
+    "zoomOut",
+    "mode0",
+    "mode1",
+    "mode2",
+    "mode3",
+    "zoomDialog",
+    "rotateL",
+    "rotateR",
+    "rotateReset",
+    "framePlay",
+    "framePrev",
+    "frameNext",
+    "showAnimation",
+    "exif",
+    "hdr",
+    "imagePopup",
+    "bookmarkPopup",
+    "slidePopup",
+    "zoomPopup",
+    "sortPopup",
+    "settings"
+};
 template <typename F>
 void booleanPreferences ( Preferences& p, F field )
 {
@@ -81,6 +137,8 @@ void booleanPreferences ( Preferences& p, F field )
     field ( "loopSlide", p.loopSlide );
     field ( "stretch", p.canvas.stretch );
     field ( "wheelTurn", p.canvas.wheelTurn );
+    field ( "clickControls", p.canvas.clickControls );
+    field ( "clickSides", p.canvas.clickSides );
     field ( "map", p.canvas.map );
     field ( "arrows", p.canvas.arrows );
     field ( "smoothZoom", p.canvas.animation );
@@ -372,6 +430,12 @@ void Window::loadSettings ()
     }
     if ( prefs.archivePosition )
         archiveKeys = settings.value ( "archivePages" ).toStringList ();
+    for ( const auto& entry : mouseChoices )
+    {
+        const auto id = settings.value ( QString ( "mouse/" ) + entry.key ).toString ();
+        if ( mouseCommands.contains ( id ) )
+            prefs.canvas.mouseBindings.insert ( entry.input, id );
+    }
     favorites          = settings.value ( "bookmarks" ).toStringList ();
     prefs.photoFolders = settings.value ( "photoFolders" ).toStringList ().mid ( 0, 20 );
     if ( prefs.uiFont != qApp->font ().pixelSize () )
@@ -412,6 +476,14 @@ void Window::saveSettings ()
     else
         settings.remove ( "archivePages" );
     settings.setValue ( "bookmarks", favorites );
+    for ( const auto& entry : mouseChoices )
+    {
+        const auto key = QString ( "mouse/" ) + entry.key;
+        if ( prefs.canvas.mouseBindings.contains ( entry.input ) )
+            settings.setValue ( key, prefs.canvas.mouseBindings.value ( entry.input ) );
+        else
+            settings.remove ( key );
+    }
     settings.setValue ( "photoFolders", prefs.photoFolders );
     if ( !prefs.rememberWindow )
         settings.remove ( "geometry" );
@@ -658,6 +730,8 @@ void Window::options ()
     auto change   = compactButton ( "修改" );
     auto remove   = compactButton ( "删除" );
     auto restore  = compactButton ( "还原默认" );
+    change->setObjectName ( "shortcutChange" );
+    remove->setObjectName ( "shortcutRemove" );
     controls->addWidget ( keyInput );
     controls->addWidget ( change );
     controls->addWidget ( remove );
@@ -739,10 +813,53 @@ void Window::options ()
     mouse.group ( "鼠标设置" );
     mouse.toggle ( "滚轮用于切换图片，Ctrl + 滚轮缩放", draft.canvas.wheelTurn );
     mouse.toggle ( "平滑缩放", draft.canvas.animation );
-    mouse.group ( "操作说明" );
+    auto showControls = mouse.toggle ( "单击画布时显示或隐藏标题栏和控制栏", draft.canvas.clickControls );
+    showControls->setObjectName ( "clickControls" );
+    mouse.toggle ( "单击画布左右两侧翻页", draft.canvas.clickSides )->setObjectName ( "clickSides" );
+    mouse.group ( "自定义鼠标操作" );
+    for ( const auto& entry : mouseChoices )
+    {
+        auto box = new Combo;
+        box->setObjectName ( QString ( "mouse_" ) + entry.key );
+        box->setProperty ( "inlineChoice", true );
+        box->setFixedWidth ( 228 );
+        box->setMaxVisibleItems ( 11 );
+        box->setCursor ( Qt::PointingHandCursor );
+        box->addItem ( QString ( "默认 · " ) + entry.fallback, QString () );
+        for ( const auto& id : mouseCommands )
+            box->addItem ( id == "none" ? QString ( "无操作" ) : actions.value ( id )->text (), id );
+        if ( draft.canvas.mouseBindings.contains ( entry.input ) )
+            box->setCurrentIndex ( box->findData ( draft.canvas.mouseBindings.value ( entry.input ) ) );
+        if ( entry.input == MouseInput::Left )
+        {
+            showControls->setEnabled ( !box->currentIndex () );
+            connect (
+                box,
+                &QComboBox::currentIndexChanged,
+                showControls,
+                [ showControls ] ( int index )
+                {
+                    showControls->setEnabled ( index == 0 );
+                }
+            );
+        }
+        connect (
+            box,
+            &QComboBox::currentIndexChanged,
+            box,
+            [ &draft, input = entry.input, box ] ( int index )
+            {
+                if ( index > 0 )
+                    draft.canvas.mouseBindings.insert ( input, box->currentData ().toString () );
+                else
+                    draft.canvas.mouseBindings.remove ( input );
+            }
+        );
+        mouse.row ( entry.label, box );
+    }
     mouse.paragraph (
-        "鼠标左键拖动画面，双击进入或退出全屏。中键切换原始大小与适合窗口。右键打开快捷菜单。漫画模式和适合宽度模式下，"
-        "滚轮用于纵向滚动。"
+        "自定义单击不会影响拖动画面或裁剪。两侧翻页优先于单击操作。按住 Ctrl 滚动始终缩放图片。"
+        "默认滚轮在漫画和适合宽度模式下纵向滚动。"
     );
 
     OptionPage bookmarks ( pages );
