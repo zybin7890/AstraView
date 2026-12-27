@@ -39,6 +39,8 @@ bash packaging/debian.sh
 
 BPG 需要安全更新源提供的 libde265-dev 1.1.3 或更新版本。JPEG XR 需要 libjxr-dev 1.2 或更新版本。相机 RAW 需要 libraw-dev 0.21.4 或更新版本，使用 pkg-config 的 libraw_r 模块和 libraw23t64 提供的线程安全动态库。DNG 瓦片解码使用 libjxl-dev 0.11 或更新版本。Debian 构建不需要配置 ASTRA_RAW_PREFIX。
 
+`view_raw_extra` 会在临时目录生成浮点 TIFF 验证原值读写。可选的扩展测试使用 `ASTRA_RAW_TEST_GENERATED` 指定合成 DNG 样本目录。真实机型、压缩变体与 Adobe DNG 样本目录分别由 `ASTRA_RAW_TEST_CARDS`、`ASTRA_RAW_TEST_VARIANTS` 和 `ASTRA_RAW_TEST_ADOBE` 指定。文件名与校验值见 [test_raw_extra.cpp](view/tests/test_raw_extra.cpp)。未设置时跳过对应外部样本，测试不会联网下载文件。
+
 脚本会编译、运行测试并检查软件包。成品在 dist 目录内。指定 `BUILD_DIR` 可以复用之前的 Ninja 构建目录。系统 GCC 14 使用 `-std=c++2c`。
 
 ## Windows 图像解码器

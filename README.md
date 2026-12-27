@@ -28,6 +28,8 @@ Windows 和 Debian 版都可以直接翻看相机 RAW，包括压缩包内的照
 
 <img src="docs/compact-dng.png" width="660" alt="在窄窗口内将四个 DNG 转成 PNG">
 
+部分 DNG 用 JPEG XL 压缩原始数据。AstraView 可以打开这类照片，包括部分带增强图层的文件。要保留浮点 DNG 的数值，可在“另存为”或批量转换中选择浮点 TIFF 原值。它会保留解码后的数值和方向标记，跳过调色、旋转和缩放。支持范围见[浮点图像说明](view/README.md#浮点图像)。
+
 在 F5 的图像处理页可选择跟随显示器的 ICC 配置。Windows 版内置 HEIC 静态照片解码器。两端用 LibRaw 读取相机 RAW，采用相机白平衡，支持关闭自动旋转。遇到未识别的格式，Windows 尝试本机 WIC，Debian 尝试 Qt 图像插件和 KImageFormats。部分 RAR、CBR 需要另装 7zip-rar。主窗口使用 SDR 显示。
 
 ## 查看 Ultra HDR JPEG
@@ -48,6 +50,8 @@ Windows 发行版可直接读取 HEIC、HEIF 和 HIF 中的 HEVC 静态主图。
 
 按 Ctrl+T，勾选要导出的项目，在左侧调整尺寸和格式。右侧可以预览转换结果。动画导出为静态图片时使用首帧。
 
+尺寸菜单中的“编辑预设…”可保存常用宽高。点击左栏“输出文件夹”可直接跳到保存位置。多份文件来自不同目录时，可选择分别保存到原图旁边或指定名称的子文件夹。同名文件自动编号，转换完成后可从列表选择要打开的输出目录。
+
 Windows 和 Debian 均可打开 JPEG XR（JXR、WDP、HDP）、DDS 和 BPG。DDS 读取首张主图，支持常见未压缩像素、BC1 至 BC5 和 BC7。动态 BPG 可以暂停和逐帧查看。具体范围见[格式说明](view/README.md)。
 
 <img src="docs/conversion.png" width="810" alt="六页混合格式 CBZ 转为六张 PNG 的完成画面">
@@ -59,7 +63,7 @@ Windows 11 x64 可选当前用户安装包或便携 ZIP。便携版请完整解�
 Debian 13 amd64 下载 DEB 后，在下载目录运行以下命令。
 
 ```sh
-sudo apt install ./astraview_1.9.0_amd64.deb
+sudo apt install ./astraview_1.10.0_amd64.deb
 ```
 
 请启用 Debian 13 安全更新源。BPG 解码使用系统的 libde265-0 1.1.3-0+deb13u1 或更新版本，JPEG XR 使用 libjxr0t64，相机 RAW 使用 libraw23t64 0.21.4-2+deb13u1 或更新版本。
