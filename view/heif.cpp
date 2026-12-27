@@ -52,7 +52,9 @@ public:
     {
         if ( key == ScaledSize )
             return scaled;
-        if ( !supportsOption ( key ) || !canRead () )
+        // QImageReader applies the transform after read(). At that point the
+        // frame has been consumed, but its orientation must remain available.
+        if ( !supportsOption ( key ) || ( !consumed && !canRead () ) )
             return {};
         if ( key == Size )
             return size;

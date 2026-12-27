@@ -135,6 +135,11 @@ private slots:
         QBuffer b ( &bytes );
         QVERIFY ( b.open ( QIODevice::ReadOnly ) );
         QImageReader r ( &b );
+#ifdef Q_OS_LINUX
+        // Match the viewer's explicit key. A KDE reader may otherwise claim
+        // this stream and report the already-rotated output dimensions.
+        r.setFormat ( "astra-heif" );
+#endif
         r.setAutoTransform ( true );
         QVERIFY ( r.canRead () );
         QCOMPARE ( r.size (), QSize ( 184, 120 ) );
@@ -155,10 +160,16 @@ private slots:
         // 8 x 6 tiles of 512 x 512, cropped at the right and bottom.
         const auto   file = QFINDTESTDATA ( "heif/phone.heic" );
         QImageReader reader ( file );
+#ifdef Q_OS_LINUX
+        reader.setFormat ( "astra-heif" );
+#endif
         reader.setAutoTransform ( true );
         QCOMPARE ( reader.size (), QSize ( 4032, 3024 ) );
         check ( reader.read (), QSize ( 3024, 4032 ), 3142 );
         QImageReader thumb ( file );
+#ifdef Q_OS_LINUX
+        thumb.setFormat ( "astra-heif" );
+#endif
         thumb.setAutoTransform ( true );
         thumb.setScaledSize ( { 160, 120 } );
         check ( thumb.read (), QSize ( 120, 160 ), 3142 );
@@ -177,6 +188,9 @@ private slots:
         QBuffer device ( &bytes );
         QVERIFY ( device.open ( QIODevice::ReadOnly ) );
         QImageReader reader ( &device );
+#ifdef Q_OS_LINUX
+        reader.setFormat ( "astra-heif" );
+#endif
         reader.setScaledSize ( { 40, 24 } );
         check ( reader.read (), QSize ( 40, 24 ) );
     }
