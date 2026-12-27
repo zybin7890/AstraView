@@ -1445,15 +1445,16 @@ private slots:
             QVERIFY ( action->shortcuts ().isEmpty () );
 
         w.fileMenu->popup ( w.mapToGlobal ( QPoint ( 0, 56 ) ) );
-        QTRY_VERIFY ( w.fileMenu->isVisible () );
+        QVERIFY ( QTest::qWaitForWindowExposed ( w.fileMenu ) );
         snapshot ( w.fileMenu, tag + "-menu" );
-        QTest::mouseClick (
-            w.fileMenu,
-            Qt::LeftButton,
-            Qt::NoModifier,
-            w.fileMenu->actionGeometry ( action ).center ()
-        );
-        QVERIFY ( w.exif->isVisible () );
+        // QMenu can dismiss a click without pointer travel. Approach the row
+        // through the popup window without moving the desktop cursor.
+        const auto point = w.fileMenu->actionGeometry ( action ).center ();
+        for ( int step = 1; step <= 12; ++step )
+            QTest::mouseMove ( w.fileMenu->windowHandle (), { point.x (), point.y () * step / 12 } );
+        QTRY_COMPARE ( w.fileMenu->activeAction (), action );
+        QTest::mouseClick ( w.fileMenu, Qt::LeftButton, Qt::NoModifier, point );
+        QTRY_VERIFY ( w.exif->isVisible () );
         const auto key    = action->shortcut ().toString ( QKeySequence::NativeText );
         const auto suffix = key.isEmpty () ? QString () : " (" + key + ")";
         auto       info   = w.findChild<QToolButton*> ( "infoButton" );
@@ -1994,6 +1995,9 @@ private slots:
         w.popBar ( false, false );
         QTest::qWait ( 230 );
         snapshot ( &w, "02-image" );
+        w.activateWindow ();
+        w.surface ()->setFocus ();
+        QTRY_VERIFY ( w.surface ()->hasFocus () );
         QTest::keyClick ( w.surface (), Qt::Key_Tab );
         QTRY_VERIFY ( w.exif->isVisible () );
         snapshot ( &w, "03-info" );
