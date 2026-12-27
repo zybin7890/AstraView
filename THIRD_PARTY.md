@@ -30,4 +30,10 @@ On Debian the JPEG XR reader links the system [jxrlib](https://github.com/4creat
 
 The Windows camera RAW reader optionally uses a replaceable [LibRaw 0.22.3](https://www.libraw.org/download) DLL under LGPL-2.1-only. Its original source archive, copyright notices, license and offline rebuild instructions are included in licenses/AstraRaw. You may replace this DLL and reverse engineer the application to debug your modifications to it.
 
+This software is based in part on the work of the Independent JPEG Group. The camera RAW DLL also contains [IJG JPEG 10](https://www.ijg.org/) and the inflate portion of [zlib 1.4](https://zlib.net/). Their full source archives, README.IJG and LICENSE.zlib are included in licenses/AstraRaw.
+
+For JPEG XL compressed DNG sensor data the Windows plugin uses the decoder from [libjxl 0.13.0](https://github.com/libjxl/libjxl/releases/tag/v0.13.0) with Brotli, Highway and skcms. The offline sources, licenses, authors and patent notice are under licenses/AstraRaw/jxl. This code links into the image plugin separately from the replaceable LibRaw DLL.
+
+On Debian 13 the DNG reader uses the distribution’s shared libjxl decoder. See /usr/share/doc/libjxl0.11/copyright for its notices.
+
 On Debian 13 the camera RAW reader dynamically links the thread-safe [LibRaw](https://packages.debian.org/trixie/libraw23t64) library (libraw_r, LibRaw LLC, LGPL 2.1). Debian supplies the replaceable shared library and its license notices in /usr/share/doc/libraw23t64/copyright. You may replace the library and reverse engineer the application to debug those modifications.

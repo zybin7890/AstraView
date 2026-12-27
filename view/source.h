@@ -89,6 +89,7 @@ struct Photo
     PromptData prompts;
     QByteArray compressed, exif;
     int        frames = 1, page = 0;
+    int        floatChannels = 0, rawOrientation = 1;
     bool       animated = false;
     int        cost () const;
 };
@@ -108,6 +109,7 @@ Collection  scan (
     const Cancel&      cancel    = {},
     const Passwords&   passwords = {}
 );
+Photo readFloatOriginal ( const Entry&, const Cancel& cancel = {} );
 Photo readPhoto (
     const Entry&,
     bool          manageColor = true,

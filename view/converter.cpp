@@ -629,9 +629,23 @@ Converter::Converter (
         row->addStretch ();
         encoding->addLayout ( row );
     };
+    format->addItem ( "浮点 TIFF 原值", QString ( "tiff32f" ) );
     option ( "格式", format );
     option ( "品质", quality );
     option ( "多核", threads );
+    auto* floatHint = label ( "仅限浮点 DNG 和未压缩的 32 位浮点 TIFF。\n保留原始数值与方向标记，忽略编辑。" );
+    floatHint->setWordWrap ( true );
+    floatHint->hide ();
+    encoding->addWidget ( floatHint );
+    connect (
+        format,
+        &QComboBox::currentIndexChanged,
+        floatHint,
+        [ this, floatHint ]
+        {
+            floatHint->setVisible ( format->currentData ().toString () == "tiff32f" );
+        }
+    );
     preserveExif = new QCheckBox ( "复制 EXIF 信息" );
     preserveExif->setChecked ( true );
     preserveExif->setToolTip ( "JPEG 和 PNG 保留可用 EXIF，包括源图片可能包含的拍摄位置。" );
@@ -1237,7 +1251,12 @@ void Converter::updateOutput ()
 }
 void Converter::updateFields ()
 {
-    const auto resize = Resize ( resizeMode->currentIndex () );
+    const bool original = format->currentData ().toString () == "tiff32f";
+    adjust->setEnabled ( !original );
+    resizeMode->setEnabled ( !original );
+    for ( auto* button : rotation->buttons () )
+        button->setEnabled ( !original );
+    const auto resize = original ? Resize::Original : Resize ( resizeMode->currentIndex () );
     widthField->setEnabled ( resize != Resize::Original && resize != Resize::Height );
     heightField->setEnabled ( resize != Resize::Original && resize != Resize::Width );
     enlarge->setEnabled ( resize != Resize::Original );
@@ -1249,7 +1268,7 @@ void Converter::updateFields ()
     compression->setEnabled ( f == "auto" || f == "png" );
     progressive->setEnabled ( f == "auto" || f == "jpg" );
     optimize->setEnabled ( f == "auto" || f == "jpg" );
-    quality->setEnabled ( f != "png" && f != "bmp" );
+    quality->setEnabled ( !original && f != "png" && f != "bmp" );
     preserveExif->setEnabled ( f == "auto" || f == "jpg" || f == "png" );
     queuePreview ();
 }

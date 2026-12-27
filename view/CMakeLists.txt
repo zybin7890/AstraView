@@ -14,7 +14,7 @@ add_library(astra_view_engine STATIC
     exif.cpp
     prompt.cpp prompt.h promptgraph.cpp
     artwork.h clip.cpp photoshop.cpp
-    operations.cpp operations.h
+    operations.cpp operations.h floattiff.cpp floattiff.h
 )
 target_link_libraries(astra_view_engine PUBLIC Qt6::Core Qt6::Gui PRIVATE ZLIB::ZLIB astra_view_rasters)
 target_include_directories(astra_view_engine PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
@@ -22,6 +22,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     find_package(PkgConfig REQUIRED)
     pkg_check_modules(JXR REQUIRED IMPORTED_TARGET libjxr>=1.2)
     pkg_check_modules(RAW REQUIRED libraw_r>=0.21.4)
+    pkg_check_modules(JXL REQUIRED IMPORTED_TARGET libjxl>=0.11)
     find_library(RAW_SHARED NAMES libraw_r.so HINTS ${RAW_LIBRARY_DIRS} REQUIRED)
     target_sources(astra_view_rasters PRIVATE jxr.cpp jxr.json)
     target_link_libraries(astra_view_rasters PRIVATE PkgConfig::JXR)
@@ -34,11 +35,12 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     add_library(astra_view_linux_rasters STATIC
         ../codecs/dds.cpp ../codecs/dds.h ../codecs/bc7.cpp
         ../codecs/raw/nativeraw.cpp ../codecs/raw/nativeraw.h
+        ../codecs/raw/dng.cpp ../codecs/raw/dng.h
         ${bpg_dir}/bpg.cpp ${bpg_dir}/bpg.json ${bpg_dir}/bpgfile.cpp ${bpg_dir}/decoder.cpp
     )
     target_compile_definitions(astra_view_linux_rasters PRIVATE QT_STATICPLUGIN)
     target_include_directories(astra_view_linux_rasters PRIVATE ${RAW_INCLUDE_DIRS})
-    target_link_libraries(astra_view_linux_rasters PRIVATE Qt6::Gui de265 ${RAW_SHARED})
+    target_link_libraries(astra_view_linux_rasters PRIVATE Qt6::Gui de265 ${RAW_SHARED} PkgConfig::JXL)
     target_link_libraries(astra_view_engine PRIVATE astra_view_linux_rasters)
 endif()
 add_library(astra_view_ui STATIC
@@ -97,6 +99,13 @@ if(BUILD_TESTING)
         endif()
         add_test(NAME view_camera_raw COMMAND astra_view_raw_test)
         set_tests_properties(view_camera_raw PROPERTIES TIMEOUT 90)
+        add_executable(astra_view_raw_extra_test tests/test_raw_extra.cpp)
+        target_link_libraries(astra_view_raw_extra_test PRIVATE astra_view_ui Qt6::Test)
+        if(WIN32)
+            add_dependencies(astra_view_raw_extra_test AstraImageFormats)
+        endif()
+        add_test(NAME view_raw_extra COMMAND astra_view_raw_extra_test)
+        set_tests_properties(view_raw_extra PROPERTIES TIMEOUT 600)
     endif()
     if(WIN32)
         if(ASTRA_HEIF_PREFIX)

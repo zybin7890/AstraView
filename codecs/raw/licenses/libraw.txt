@@ -11,6 +11,26 @@ Unmodified source archive included as LibRaw-0.22.3.tar.gz
 https://www.libraw.org/data/LibRaw-0.22.3.tar.gz
 SHA-256 789f3c33466210a1a0907f747a97c715d21bbf4af712f257fcbbd90111b227e4
 
+This software is based in part on the work of the Independent JPEG Group.
+The DLL includes IJG JPEG 10 for lossy JPEG DNG and zlib 1.4 inflate for
+Deflate-compressed floating-point DNG. Both use unmodified upstream sources
+and link statically inside the replaceable DLL. The original license terms
+and source releases are provided alongside this file.
+
+IJG JPEG 10, README.IJG, original archive jpegsrc.v10.tar.gz
+https://www.ijg.org/files/jpegsrc.v10.tar.gz
+SHA-256 8b9eaa13242690ebd03e1728ab1edf97a81a78ed6e83624d493655f31ac95ab5
+
+zlib 1.4, LICENSE.zlib, original archive zlib-1.4.tar.xz
+https://zlib.net/zlib-1.4.tar.xz
+SHA-256 4f11c512053d7bab8d9e9b89bde3575add3e4c50a383b42ef6cb837035fc5a7c
+
+The DNG JPEG XL decoder is linked statically into AstraImageFormats, outside
+the replaceable LibRaw DLL. See jxl/sources.txt and the licenses there. The
+same offline script builds its static libraries and headers in prefix/lib
+and prefix/include. Reconfigure AstraView with ASTRA_RAW_PREFIX pointing to
+the new prefix and rebuild the image plugin to update JPEG XL support.
+
 To rebuild offline, run the following command from this folder in PowerShell
 7 with CMake 3.25 or later, Ninja and the WinLibs MinGW-w64 GCC 16.2 toolchain
 on PATH. Assign $work to an empty writable build directory.
@@ -18,8 +38,8 @@ on PATH. Assign $work to an empty writable build directory.
 & ./build-libraw.ps1 -Workspace $work -Jobs 2
 
 The separate dependency/CMakeLists.txt uses the reentrant source list in the
-enclosed upstream Makefile.am. This build uses no external camera SDKs, codec
-libraries, OpenMP or Rust. The resulting prefix/bin/libraw.dll can replace
+enclosed upstream Makefile.am. This build uses no camera SDKs, OpenMP or
+Rust. The resulting prefix/bin/libraw.dll can replace
 the file next to AstraView.exe when the application is closed. A replacement
 must preserve the same LibRaw 0.22 C ABI and data layout. The MinGW runtime
 libraries already distributed with the viewer are required.

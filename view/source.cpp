@@ -1,6 +1,7 @@
 #include "source.h"
 
 #include "artwork.h"
+#include "floattiff.h"
 #include "rasters.h"
 
 #include <algorithm>
@@ -514,7 +515,14 @@ static void normalizeColor ( Photo& out, bool manageColor )
             out.image = std::move ( srgb );
     }
 }
-Photo readPhoto ( const Entry& entry, bool manageColor, int thumbSide, const Cancel& cancel, bool autoRotate )
+static Photo loadPhoto (
+    const Entry&  entry,
+    bool          manageColor,
+    int           thumbSide,
+    const Cancel& cancel,
+    bool          autoRotate,
+    bool          floatOriginal
+)
 {
     Photo out;
     if ( cancelled ( cancel ) )
@@ -573,7 +581,27 @@ Photo readPhoto ( const Entry& entry, bool manageColor, int thumbSide, const Can
         out.error = "无法打开文件，可能已被移动或正在使用。";
         return out;
     }
-    auto signature = device->peek ( 8 );
+    auto       signature = device->peek ( 8 );
+    const auto suffix    = QFileInfo ( entry.label () ).suffix ().toLower ();
+    if ( suffix == "tif" || suffix == "tiff" )
+    {
+        if ( !entry.page && ( signature.startsWith ( "II" ) || signature.startsWith ( "MM" ) )
+             && readFloatTiff ( *device, out, floatOriginal, autoRotate, thumbSide, cancel ) )
+            return out;
+        if ( floatOriginal || !device->seek ( 0 ) )
+        {
+            out.error = "需要单页、未压缩的 32 位浮点 TIFF。";
+            return out;
+        }
+    }
+    else if (
+        floatOriginal && ( suffix != "dng" || !( signature.startsWith ( "II" ) || signature.startsWith ( "MM" ) ) )
+    )
+    {
+        out.error = "需要浮点 DNG 或 32 位浮点 TIFF。";
+        return out;
+    }
+
     if ( signature == "CSFCHUNK" || signature.startsWith ( "8BPS" ) )
     {
         const bool clip = signature == "CSFCHUNK";
@@ -642,7 +670,7 @@ Photo readPhoto ( const Entry& entry, bool manageColor, int thumbSide, const Can
 #endif
     // Archive members are byte streams. Give name-sensitive handlers (RAW, TGA)
     // the same extension hint that a QFile supplies, while keeping sniffing on.
-    auto hint = QFileInfo ( entry.label () ).suffix ().toLower ().toLatin1 ();
+    auto hint = suffix.toLatin1 ();
 #ifdef Q_OS_LINUX
     if ( signature.startsWith ( "BPG\xfb" ) )
         hint = "bpg";
@@ -667,19 +695,26 @@ Photo readPhoto ( const Entry& entry, bool manageColor, int thumbSide, const Can
         int   orientation = 0;
         QSize size;
         bool  unsupported = false;
-        if ( NativeRaw::probe ( bytes, size, orientation, &unsupported ) )
+        if ( NativeRaw::probe ( bytes, size, orientation, out.floatChannels, &unsupported ) )
         {
             out.format   = QString::fromLatin1 ( hint ).toUpper ();
             QSize target = size;
             if ( thumbSide > 0 && qMax ( size.width (), size.height () ) > thumbSide )
                 target = size.scaled ( thumbSide, thumbSide, Qt::KeepAspectRatio ).expandedTo ( QSize ( 1, 1 ) );
-            if ( !NativeRaw::read ( bytes, size, target, out.image ) )
+            bool enhanced = false;
+            if ( !NativeRaw::read ( bytes, size, target, out.image, floatOriginal, enhanced ) )
             {
                 out.error = "RAW 图片损坏、内存不足或不支持此压缩方式。";
                 return out;
             }
             if ( cancelled ( cancel ) )
                 return {};
+            if ( floatOriginal )
+            {
+                constexpr int exif[] = { 1, 2, 4, 3, 6, 7, 5, 8 };
+                out.rawOrientation   = exif[ orientation & 7 ];
+                return out;
+            }
             if ( autoRotate && orientation )
             {
                 QTransform transform;
@@ -700,13 +735,20 @@ Photo readPhoto ( const Entry& entry, bool manageColor, int thumbSide, const Can
             {
                 out.meta = readExif ( header );
                 out.exif = exifPayload ( header );
+                if ( enhanced )
+                    out.meta.emplaceBack ( "DNG 图层", "JPEG XL 增强图" );
+                if ( out.floatChannels )
+                    out.meta.emplaceBack (
+                        "浮点 DNG",
+                        QString ( "%1 通道，可另存为原值 TIFF" ).arg ( out.floatChannels )
+                    );
             }
             normalizeColor ( out, manageColor );
             return out;
         }
         // Only unknown formats may fall through. A damaged strip or rejected
         // allocation must not be retried by another handler without our limits.
-        if ( !unsupported || !device->seek ( 0 ) )
+        if ( floatOriginal || !unsupported || !device->seek ( 0 ) )
         {
             out.error = "RAW 图片损坏或超出解码限制。";
             return out;
@@ -720,6 +762,13 @@ Photo readPhoto ( const Entry& entry, bool manageColor, int thumbSide, const Can
     // HEIF metadata may live outside the header, in a separate Exif item.
     if ( !thumbSide && signature.mid ( 4 ) == "ftyp" )
         device->setProperty ( "astraHeifExif", QByteArray{} );
+    if ( !thumbSide && hint == "dng" )
+    {
+        device->setProperty ( "astraDngChannels", 0 );
+        device->setProperty ( "astraDngEnhanced", false );
+    }
+    if ( floatOriginal )
+        device->setProperty ( "astraDngOriginal", true );
     QImageReader reader ( device, hint );
     reader.setAutoTransform ( autoRotate );
     if ( !reader.canRead () )
@@ -731,6 +780,23 @@ Photo readPhoto ( const Entry& entry, bool manageColor, int thumbSide, const Can
             return out;
         }
         out.error = "无法解码这张图片。请检查文件格式或图像插件。";
+        return out;
+    }
+    out.floatChannels = device->property ( "astraDngChannels" ).toInt ();
+    if ( floatOriginal )
+    {
+        if ( !out.floatChannels )
+        {
+            out.error = "该文件不含可读取的浮点 DNG 样本。";
+            return out;
+        }
+        constexpr int exif[] = { 1, 2, 4, 3, 6, 7, 5, 8 };
+        out.rawOrientation   = exif[ int ( reader.transformation () ) & 7 ];
+        out.image            = reader.read ();
+        if ( out.image.isNull () || out.image.format () != QImage::Format_RGBX32FPx4 )
+            out.error = "无法读取 DNG 浮点原值，文件损坏或所需内存超过限制。";
+        else
+            out.format = "DNG";
         return out;
     }
     if ( !thumbSide )
@@ -764,6 +830,8 @@ Photo readPhoto ( const Entry& entry, bool manageColor, int thumbSide, const Can
         if ( out.animated && entry.inArchive () )
             out.compressed = stream.data ();
         out.meta = readExif ( header );
+        if ( out.floatChannels )
+            out.meta.emplaceBack ( "浮点 DNG", QString ( "%1 通道，可另存为原值 TIFF" ).arg ( out.floatChannels ) );
         out.exif = exifPayload ( header );
         if ( auto tiff = device->property ( "astraHeifExif" ).toByteArray (); !tiff.isEmpty () )
         {
@@ -808,6 +876,8 @@ Photo readPhoto ( const Entry& entry, bool manageColor, int thumbSide, const Can
     }
 #endif
     out.image = reader.read ();
+    if ( device->property ( "astraDngEnhanced" ).toBool () )
+        out.meta.emplaceBack ( "DNG 图层", "JPEG XL 增强图" );
     if ( out.image.isNull () && hint == "apng" )
     {
         out.image    = pngPoster ( device, thumbSide );
@@ -871,4 +941,19 @@ Photo readPhoto ( const Entry& entry, bool manageColor, int thumbSide, const Can
     return out;
 }
 
+Photo readPhoto ( const Entry& entry, bool manageColor, int thumbSide, const Cancel& cancel, bool autoRotate )
+{
+    return loadPhoto ( entry, manageColor, thumbSide, cancel, autoRotate, false );
+}
+
+Photo readFloatOriginal ( const Entry& entry, const Cancel& cancel )
+{
+    if ( entry.clipboard () )
+    {
+        Photo p;
+        p.error = "剪贴板中没有原始浮点文件。";
+        return p;
+    }
+    return loadPhoto ( entry, false, 0, cancel, false, true );
+}
 } // namespace view

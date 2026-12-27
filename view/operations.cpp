@@ -1,5 +1,7 @@
 #include "operations.h"
 
+#include "floattiff.h"
+
 #include <cmath>
 #include <QBuffer>
 #include <QColorSpace>
@@ -342,6 +344,8 @@ QString outputStem ( const Entry& entry, const Conversion& settings )
 }
 QByteArray targetFormat ( const Entry& entry, const Conversion& settings )
 {
+    if ( settings.format == "tiff32f" )
+        return "tif";
     if ( settings.format != "auto" )
         return settings.format;
     auto original = QFileInfo ( entry.label () ).suffix ().toLower ();
@@ -385,7 +389,24 @@ QString encodePrepared (
 Preview previewOne ( const Entry& entry, const Conversion& o, const Cancel& cancel )
 {
     Preview result;
-    auto    source = readPhoto ( entry, o.manageColor, 0, cancel, o.autoRotate );
+    if ( o.format == "tiff32f" )
+    {
+        const auto raw = readFloatOriginal ( entry, cancel );
+        if ( raw.image.isNull () )
+        {
+            result.error = raw.error;
+            return result;
+        }
+        result.pixels   = raw.image.size ();
+        result.filename = outputStem ( entry, o ) + ".tif";
+        result.image    = floatPreview ( raw.image, 1, 2900, cancel );
+        result.bytes    = -1;
+        if ( result.image.isNull () )
+            result.error = "无法生成原值预览。";
+        return result;
+    }
+
+    auto source = readPhoto ( entry, o.manageColor, 0, cancel, o.autoRotate );
     if ( source.image.isNull () )
     {
         result.error = source.error;
@@ -428,21 +449,24 @@ Converted convertOne ( const Entry& entry, const Conversion& o, const Cancel& ca
     QDir dir ( o.destination );
     if ( o.destination.isEmpty () || !dir.exists () )
         return { {}, "输出文件夹不存在。" };
-    const auto format = targetFormat ( entry, o );
-    if ( !writeFormats ().contains ( QString::fromLatin1 ( format ) ) )
+    const auto format   = targetFormat ( entry, o );
+    const bool original = o.format == "tiff32f";
+    if ( !original && !writeFormats ().contains ( QString::fromLatin1 ( format ) ) )
         return { {}, "不支持的格式。" };
-    auto source = readPhoto ( entry, o.manageColor, 0, cancel, o.autoRotate );
+    auto source =
+        original ? readFloatOriginal ( entry, cancel ) : readPhoto ( entry, o.manageColor, 0, cancel, o.autoRotate );
     if ( cancelled ( cancel ) )
         return { {}, "已取消" };
     if ( source.image.isNull () )
         return { {}, source.error };
-    auto image = prepare ( source, o, cancel );
+    auto image = original ? QImage{} : prepare ( source, o, cancel );
     if ( cancelled ( cancel ) )
         return { {}, "已取消" };
     QTemporaryFile tmp ( dir.absoluteFilePath ( ".astraview-XXXXXX" ) );
     if ( !tmp.open () )
         return { {}, tmp.errorString () };
-    auto error = encodePrepared ( &tmp, image, format, o, source.exif );
+    auto error =
+        original ? writeFloatTiff ( tmp, source, cancel ) : encodePrepared ( &tmp, image, format, o, source.exif );
     if ( !error.isEmpty () )
         return { {}, error };
     if ( !tmp.flush () )

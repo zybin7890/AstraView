@@ -56,6 +56,8 @@ QImage      apply ( const QImage& image, const Effects& effects );
 QImage      resamplePhoto ( const QImage& input, QSize size, int method, int sharpness );
 QImage      resizeTo ( const QImage&, const Conversion& options );
 AvHistogram histogram ( const QImage& );
+QString     writeFloatTiff ( QIODevice&, const Photo&, const Cancel& cancel = {} );
+QString     saveFloatTiff ( const Entry&, const QString& path );
 QString     saveImage ( const QImage&, const QString& path, const QByteArray& format, int quality );
 struct Converted
 {

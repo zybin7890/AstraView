@@ -1289,6 +1289,9 @@ void Window::saveAs ()
     QStringList filters;
     for ( auto fmt : writeFormats () )
         filters << QString ( "%1 (*.%2)" ).arg ( fmt.toUpper (), fmt );
+    const auto original = photo.format + " 原值 · 32 位浮点 TIFF（不应用编辑） (*.tif *.tiff)";
+    if ( photo.floatChannels && !canvas->cropping () )
+        filters << original;
     QString selected = filters.value ( 0 );
     auto    dest =
         browseDir.isEmpty () ? QStandardPaths::writableLocation ( QStandardPaths::PicturesLocation ) : browseDir;
@@ -1307,7 +1310,13 @@ void Window::saveAs ()
     QString fmt = QFileInfo ( path ).suffix ().toLower ();
     if ( fmt == "jpeg" )
         fmt = "jpg";
-    if ( !writeFormats ().contains ( fmt ) )
+    const bool raw = selected == original;
+    if ( raw )
+    {
+        if ( fmt != "tif" && fmt != "tiff" )
+            path += ".tif";
+    }
+    else if ( !writeFormats ().contains ( fmt ) )
     {
         fmt = selected.section ( ' ', 0, 0 ).toLower ();
         path += "." + fmt;
@@ -1321,7 +1330,7 @@ void Window::saveAs ()
                 QMessageBox::No
             ) != QMessageBox::Yes )
         return;
-    auto error = saveImage ( image, path, fmt.toLatin1 (), 94 );
+    auto error = raw ? saveFloatTiff ( entries[ current ], path ) : saveImage ( image, path, fmt.toLatin1 (), 94 );
     if ( error.isEmpty () )
     {
         canvas->setCropping ( false );

@@ -33,17 +33,17 @@ ctest --test-dir build --no-tests=error --output-on-failure
 ## Debian 13 amd64
 
 ```sh
-sudo apt install build-essential cmake ninja-build qt6-base-dev qt6-base-dev-tools qt6-qpa-plugins dpkg-dev desktop-file-utils pkg-config shared-mime-info libjxr-dev libraw-dev libde265-dev 7zip zlib1g-dev libsqlite3-0 qt6-image-formats-plugins kimageformat6-plugins libqt6svg6
+sudo apt install build-essential cmake ninja-build qt6-base-dev qt6-base-dev-tools qt6-qpa-plugins dpkg-dev desktop-file-utils pkg-config shared-mime-info libjxr-dev libraw-dev libjxl-dev libde265-dev 7zip zlib1g-dev libsqlite3-0 qt6-image-formats-plugins kimageformat6-plugins libqt6svg6
 bash packaging/debian.sh
 ```
 
-BPG 需要安全更新源提供的 libde265-dev 1.1.3 或更新版本。JPEG XR 需要 libjxr-dev 1.2 或更新版本。相机 RAW 需要 libraw-dev 0.21.4 或更新版本，使用 pkg-config 的 libraw_r 模块和 libraw23t64 提供的线程安全动态库。Debian 构建不需要配置 ASTRA_RAW_PREFIX。
+BPG 需要安全更新源提供的 libde265-dev 1.1.3 或更新版本。JPEG XR 需要 libjxr-dev 1.2 或更新版本。相机 RAW 需要 libraw-dev 0.21.4 或更新版本，使用 pkg-config 的 libraw_r 模块和 libraw23t64 提供的线程安全动态库。DNG 瓦片解码使用 libjxl-dev 0.11 或更新版本。Debian 构建不需要配置 ASTRA_RAW_PREFIX。
 
 脚本会编译、运行测试并检查软件包。成品在 dist 目录内。指定 `BUILD_DIR` 可以复用之前的 Ninja 构建目录。系统 GCC 14 使用 `-std=c++2c`。
 
 ## Windows 图像解码器
 
-`ASTRA_RAW_PREFIX` 指向 LibRaw 0.22.3 的头文件和动态库前缀。重建脚本使用 [随附源码](codecs/raw/licenses/LibRaw-0.22.3.tar.gz)，发布时将可替换的 DLL 与许可一起打包。没有配置该前缀时，相机 RAW 由系统 WIC 处理。
+`ASTRA_RAW_PREFIX` 指向 LibRaw 0.22.3 的头文件和动态库及 JPEG XL 静态解码库的前缀。旧版仅含 LibRaw 的前缀需要重建。重建脚本使用 [随附源码](codecs/raw/licenses/LibRaw-0.22.3.tar.gz)，发布时将可替换的 DLL 与许可一起打包。没有配置该前缀时，相机 RAW 由系统 WIC 处理。
 
 HEIF_PREFIX 使用 libheif 1.23.7 的动态库和头文件。脚本从仓库附带的源码构建，BPG 与 HEIF 共用一份可替换的 libde265。未配置时 HEIC 将使用 WIC。
 

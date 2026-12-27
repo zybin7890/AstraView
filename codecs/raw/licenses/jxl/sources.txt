@@ -1,0 +1,29 @@
+AstraView's optional DNG decoder uses the decoder from libjxl 0.13.0
+(BSD-3-Clause), Brotli (MIT), Highway (Apache-2.0 OR BSD-3-Clause) and
+skcms (BSD-3-Clause). See the corresponding upstream license files here.
+These projects keep their own terms independent of the application license.
+
+Source snapshots and SHA-256 digests for the offline build follow. The
+three dependency revisions are pinned in the upstream libjxl deps.sh.
+Only skcms is repacked, retaining the exact implementation, headers, and
+license needed for this build and omitting test profiles and other files.
+No upstream source file is modified.
+
+libjxl 0.13.0
+https://codeload.github.com/libjxl/libjxl/tar.gz/refs/tags/v0.13.0
+SHA-256 24d18c9af2d1f5a17730b3f8d3f70a5c16e5ac303f5d9d5fe9dc00cf7ca82af2
+
+brotli db24a98aed38a16de78cc05ca15cdd8dc2a0d92d
+https://codeload.github.com/google/brotli/tar.gz/db24a98aed38a16de78cc05ca15cdd8dc2a0d92d
+SHA-256 113b9685dfc14dd2f3360d077283266eec2fbdfb0fe3e5600f11be151da0d68e
+
+highway 457c891775a7397bdb0376bb1031e6e027af1c48
+https://codeload.github.com/google/highway/tar.gz/457c891775a7397bdb0376bb1031e6e027af1c48
+SHA-256 5124b0501c98d9930dbb065bfa1a5bbbd59ce0f12facb7e1e33aaef01a5f1f1a
+
+skcms 96d9171c94b937a1b5f0293de7309ac16311b722
+https://codeload.github.com/google/skcms/tar.gz/96d9171c94b937a1b5f0293de7309ac16311b722
+SHA-256 9bb4b5bba0b7c04f6c2bce9ff713d61e23c9a20c4945161ae16290498ad74627
+
+skcms.tar.xz (source subset)
+SHA-256 e8f12ec7cf282981516885003f1c563e8c3a311e305f7601a2cf17be37ee646b

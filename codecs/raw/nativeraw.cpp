@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: LicenseRef-MIT-NC-No-Rust
 #include "nativeraw.h"
 
+#include "dng.h"
+
+#include <cmath>
 #include <QBuffer>
 #include <QColorSpace>
 #include <QImageReader>
@@ -107,8 +110,9 @@ bool fits ( QSize s, int bytes )
     return valid ( s ) && ( limit <= 0 || pixels ( s ) * bytes <= qint64 ( limit ) * MiB );
 }
 
-using Handle = std::unique_ptr<libraw_data_t, decltype ( &libraw_close )>;
-Handle openRaw ( const QByteArray& file, qint64 available, bool* unsupported = nullptr )
+constexpr bool legacy = LIBRAW_MAJOR_VERSION == 0 && LIBRAW_MINOR_VERSION < 22;
+using Handle          = std::unique_ptr<libraw_data_t, decltype ( &libraw_close )>;
+Handle openRaw ( const QByteArray& file, qint64 available, bool* unsupported = nullptr, bool enhanced = false )
 {
     const auto& a = api ();
     if ( unsupported )
@@ -117,8 +121,10 @@ Handle openRaw ( const QByteArray& file, qint64 available, bool* unsupported = n
     if ( !raw || available < 32 * MiB )
         return { nullptr, a.close };
     raw->rawparams.max_raw_memory_mb = unsigned ( qMin<qint64> ( available / MiB, 1024 ) );
-    raw->params.user_flip            = 0; // Let QImageReader honour the auto-rotate setting.
-    const auto status                = a.open_buffer ( raw.get (), file.constData (), size_t ( file.size () ) );
+    if ( enhanced )
+        raw->rawparams.options |= LIBRAW_RAWOPTIONS_DNG_ADD_ENHANCED | LIBRAW_RAWOPTIONS_DNG_PREFER_LARGEST_IMAGE;
+    raw->params.user_flip = 0; // Let QImageReader honour the auto-rotate setting.
+    const auto status     = a.open_buffer ( raw.get (), file.constData (), size_t ( file.size () ) );
     if ( unsupported )
         *unsupported = status == LIBRAW_FILE_UNSUPPORTED;
     if ( status || !valid ( { raw->sizes.raw_width, raw->sizes.raw_height } )
@@ -199,12 +205,23 @@ QImage copyBitmap ( const libraw_processed_image_t& im )
 }
 } // namespace
 
-bool NativeRaw::probe ( const QByteArray& file, QSize& size, int& orientation, bool* unsupported )
+bool NativeRaw::probe ( const QByteArray& file, QSize& size, int& orientation, int& floatChannels, bool* unsupported )
 try
 {
-    auto raw = openRaw ( file, budget (), unsupported );
+    const auto available = budget ();
+    const auto metadata  = legacy ? RawDng::legacyProbe ( file, false, available ) : file;
+    if ( metadata.isEmpty () )
+        return false;
+    auto raw = openRaw ( metadata, available, unsupported );
     if ( !raw )
         return false;
+    floatChannels = 0;
+    if ( raw->idata.dng_version )
+    {
+        const auto plane = RawDng::find ( file, { raw->sizes.raw_width, raw->sizes.raw_height } );
+        if ( plane.floating )
+            floatChannels = plane.channels;
+    }
     const int flip = raw->sizes.flip;
     // This also accounts for non-square pixels and Fuji diagonal layouts.
     // Use a fresh handle for unpacking because the size-only call mutates it.
@@ -223,18 +240,22 @@ catch ( ... )
     return false;
 }
 
-bool NativeRaw::read ( const QByteArray& file, QSize size, QSize target, QImage& out )
+static bool readPlane ( const QByteArray& file, QSize size, QSize target, QImage& out, bool original, bool enhanced )
 try
 {
     const auto available = budget ();
     if ( !fits ( target, 4 ) || pixels ( target ) * 4 > available )
         return false;
-    auto raw = openRaw ( file, available );
+    QByteArray uncompressed; // must outlive the LibRaw handle
+    auto       metadata = legacy ? RawDng::legacyProbe ( file, enhanced, available ) : file;
+    if ( metadata.isEmpty () )
+        return false;
+    auto raw = openRaw ( metadata, available, nullptr, enhanced );
     if ( !raw )
         return false;
     const auto& a       = api ();
     const bool  reduced = target.width () < size.width () && target.height () < size.height ();
-    if ( reduced && available >= 128 * MiB )
+    if ( !enhanced && !original && reduced && available >= 128 * MiB )
     {
         out = preview ( *raw, size, target );
         if ( !out.isNull () )
@@ -244,6 +265,65 @@ try
             return true;
         }
     }
+    const QSize stored ( raw->sizes.raw_width, raw->sizes.raw_height );
+    const auto  plane = raw->idata.dng_version ? RawDng::find ( file, stored, enhanced ) : RawDng::Plane{};
+    if ( enhanced && ( !plane.jxl || stored != size || raw->idata.filters ) )
+        return false;
+    if ( metadata.constData () != file.constData () && !plane.jxl )
+        return false;
+    if ( original && !plane.floating )
+        return false;
+    if ( plane.jxl )
+    {
+        raw.reset ();
+        metadata.clear ();
+        if ( !RawDng::expand ( file, stored, plane, available, uncompressed ) )
+            return false;
+        raw = openRaw ( uncompressed, available - uncompressed.size (), nullptr, enhanced );
+        if ( !raw || QSize ( raw->sizes.raw_width, raw->sizes.raw_height ) != stored )
+            return false;
+    }
+    const auto remaining = available - uncompressed.size ();
+    if ( original )
+    {
+        // Disable the normal float-to-integer normalization only on demand.
+        // Keep the stored sensor rectangle, order, negative samples and peaks.
+        if ( !fits ( stored, 16 ) || pixels ( stored ) * ( 16 + 4 * plane.channels ) + 32 * MiB > remaining )
+            return false;
+        raw->rawparams.options &= ~LIBRAW_RAWOPTIONS_CONVERTFLOAT_TO_INT;
+        bool damaged = false;
+        a.set_dataerror_handler (
+            raw.get (),
+            [] ( void* flag, const char*, INT64 )
+            {
+                *static_cast<bool*> ( flag ) = true;
+            },
+            &damaged
+        );
+        if ( a.unpack ( raw.get () ) || damaged )
+            return false;
+        const auto& data = raw->rawdata;
+        const bool  mono = plane.channels == 1;
+        if ( ( mono && !data.float_image ) || ( !mono && !data.float3_image ) )
+            return false;
+        out = QImage ( stored, QImage::Format_RGBX32FPx4 );
+        if ( out.isNull () )
+            return false;
+        for ( int y = 0; y < stored.height (); ++y )
+        {
+            auto* row = reinterpret_cast<float*> ( out.scanLine ( y ) );
+            for ( int x = 0; x < stored.width (); ++x, row += 4 )
+            {
+                const qsizetype i      = qsizetype ( y ) * stored.width () + x;
+                const auto*     sample = mono ? data.float_image + i : data.float3_image[ i ];
+                row[ 0 ]               = sample[ 0 ];
+                row[ 1 ]               = sample[ mono ? 0 : 1 ];
+                row[ 2 ]               = sample[ mono ? 0 : 2 ];
+                row[ 3 ]               = 1.f;
+            }
+        }
+        return true;
+    }
     auto& p     = raw->params;
     p.half_size = raw->idata.filters && target.width () * 2 <= size.width () && target.height () * 2 <= size.height ();
     const auto sensor = pixels ( { raw->sizes.raw_width, raw->sizes.raw_height } );
@@ -251,24 +331,36 @@ try
         p.half_size ? ( ( size.width () + 1 ) / 2LL ) * ( ( size.height () + 1 ) / 2 ) : pixels ( size );
     // Estimate unpacked samples, demosaic buffers, RGB bitmap and output
     // separately. LibRaw's own memory ceiling is independent of Qt's limit.
-    const auto work = 32 * MiB + sensor * ( raw->idata.filters ? 2 : 8 ) + workPixels * 16;
-    if ( work + pixels ( target ) * 4 > available )
+    const auto work = 32 * MiB
+                    + sensor
+                          * ( plane.floating       ? 4 * plane.channels
+                              : raw->idata.filters ? 2
+                                                   : 8 )
+                    + workPixels * 16;
+    if ( work + pixels ( target ) * 4 > remaining )
         return false;
     p.output_bps =
-        !reduced && fits ( size, 8 ) && fits ( target, 8 ) && work + pixels ( target ) * 8 <= available ? 16 : 8;
-    p.output_color       = 1; // sRGB primaries
-    p.gamm[ 0 ]          = 1.0 / 2.4;
-    p.gamm[ 1 ]          = 12.92;
-    p.use_camera_wb      = 1;
+        !reduced && fits ( size, 8 ) && fits ( target, 8 ) && work + pixels ( target ) * 8 <= remaining ? 16 : 8;
+    p.output_color  = 1; // sRGB primaries
+    p.gamm[ 0 ]     = 1.0 / 2.4;
+    p.gamm[ 1 ]     = 12.92;
+    p.use_camera_wb = 1;
+    if ( plane.jxl && plane.floating )
+    {
+        // Lightroom HDR merges store a positive baseline exposure in EV.
+        // It affects rendering only, never the underlying sensor numbers.
+        const auto ev = raw->color.dng_levels.baseline_exposure;
+        if ( std::isfinite ( ev ) && ev >= -8 && ev <= 8 )
+            p.bright = std::exp2 ( ev );
+    }
     p.no_auto_bright     = 1;
     p.adjust_maximum_thr = 0;
     // Some unpackers report truncated input via the callback rather than
     // the return code. Do not present zero-filled strips as camera pixels.
     bool damaged = false;
-    // The offset parameter changed from int in 0.21 to INT64 in 0.22.
     a.set_dataerror_handler (
         raw.get (),
-        [] ( void* flag, const char*, auto )
+        [] ( void* flag, const char*, INT64 )
         {
             *static_cast<bool*> ( flag ) = true;
         },
@@ -294,6 +386,25 @@ try
         return false;
     out.setColorSpace ( QColorSpace::SRgb );
     return true;
+}
+catch ( ... )
+{
+    return false;
+}
+
+bool NativeRaw::read ( const QByteArray& file, QSize size, QSize target, QImage& out, bool original, bool& enhanced )
+try
+{
+    // Lightroom can retain the mosaic alongside a denoised linear JPEG XL
+    // image. Keep the primary plane for sensor export and reduced previews.
+    enhanced = false;
+    if ( !original && size == target && RawDng::find ( file, size, true ).jxl
+         && readPlane ( file, size, target, out, false, true ) )
+    {
+        enhanced = true;
+        return true;
+    }
+    return readPlane ( file, size, target, out, original, false );
 }
 catch ( ... )
 {

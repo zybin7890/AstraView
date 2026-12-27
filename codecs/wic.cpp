@@ -89,48 +89,79 @@ QByteArray identify ( QIODevice* dev, QByteArray hint = {} )
         if ( auto file = qobject_cast<QFile*> ( dev ) )
             hint = QFileInfo ( file->fileName () ).suffix ().toLatin1 ().toLower ();
     const auto buf = dev->peek ( 65536 );
-    auto       u16 = [ & ] ( int p )
+    auto       u16 = [ le ] ( const QByteArray& data, int p )
     {
-        const auto b = buf.constData () + p;
+        const auto b = data.constData () + p;
         return le ? qFromLittleEndian<quint16> ( b ) : qFromBigEndian<quint16> ( b );
     };
-    auto u32 = [ & ] ( int p )
+    auto u32 = [ le ] ( const QByteArray& data, int p )
     {
-        const auto b = buf.constData () + p;
+        const auto b = data.constData () + p;
         return le ? qFromLittleEndian<quint32> ( b ) : qFromBigEndian<quint32> ( b );
     };
-    const auto off = u32 ( 4 );
+    const auto off = u32 ( buf, 4 );
     if ( off < 8 || off + 2LL > buf.size () )
         return {};
-    const int  count = u16 ( off );
+    const int  count = u16 ( buf, off );
     bool       raw   = false;
-    quint32    sub   = 0;
+    quint32    sub = 0, subCount = 0;
     QByteArray maker;
     for ( int i = 0, p = off + 2; i < count && p + 12 <= buf.size (); ++i, p += 12 )
     {
-        const auto tag = u16 ( p );
-        if ( tag == 50706 && u16 ( p + 2 ) == 1 && u32 ( p + 4 ) == 4 )
+        const auto tag = u16 ( buf, p );
+        if ( tag == 50706 && u16 ( buf, p + 2 ) == 1 && u32 ( buf, p + 4 ) == 4 )
             return "dng";
-        if ( tag == 330 && ( u16 ( p + 2 ) == 4 || u16 ( p + 2 ) == 13 ) )
+        if ( tag == 330 && ( u16 ( buf, p + 2 ) == 4 || u16 ( buf, p + 2 ) == 13 ) )
         {
-            const auto n   = u32 ( p + 4 );
-            const auto ptr = u32 ( p + 8 );
-            if ( n == 1 )
-                sub = ptr;
-            else if ( n > 1 && ptr + 4LL <= buf.size () )
-                sub = u32 ( ptr );
+            subCount = u32 ( buf, p + 4 );
+            sub      = u32 ( buf, p + 8 );
         }
-        if ( tag == 33422 || ( tag == 262 && u16 ( p + 8 ) == 32803 ) )
+        if ( tag == 33422 || ( tag == 262 && u16 ( buf, p + 8 ) == 32803 ) )
             raw = true;
-        if ( tag == 271 && u16 ( p + 2 ) == 2 && u32 ( p + 4 ) > 4 && u32 ( p + 8 ) < buf.size () )
-            maker = buf.mid ( u32 ( p + 8 ), qMin ( u32 ( p + 4 ), 64u ) ).toUpper ();
+        if ( tag == 271 && u16 ( buf, p + 2 ) == 2 && u32 ( buf, p + 4 ) > 4 && u32 ( buf, p + 8 ) < buf.size () )
+            maker = buf.mid ( u32 ( buf, p + 8 ), qMin ( u32 ( buf, p + 4 ), 64u ) ).toUpper ();
     }
-    if ( !raw && sub >= 8 && sub + 2LL <= buf.size () )
+    // In many ARWs a large preview precedes the raw SubIFD. In NEFs the
+    // first SubIFD can itself be another preview. Follow bounded offsets
+    // without reading megabytes or moving the caller's stream position.
+    if ( !raw && subCount )
     {
-        const int entries = u16 ( sub );
-        for ( int i = 0, p = sub + 2; i < entries && p + 12 <= buf.size (); ++i, p += 12 )
-            if ( u16 ( p ) == 33422 || ( u16 ( p ) == 262 && u16 ( p + 8 ) == 32803 ) )
-                raw = true;
+        const qint64 start = dev->pos (), length = dev->size () - start;
+        auto         at = [ & ] ( quint32 offset, int bytes ) -> QByteArray
+        {
+            if ( offset < 8 || offset >= length )
+                return {};
+            const auto n = qMin<qint64> ( bytes, length - offset );
+            if ( offset + n <= buf.size () )
+                return buf.mid ( offset, n );
+            if ( !dev->seek ( start + offset ) )
+                return {};
+            auto data = dev->read ( n );
+            if ( !dev->seek ( start ) )
+                return {};
+            return data;
+        };
+        const int  n       = int ( qMin ( subCount, 16u ) );
+        const auto offsets = subCount > 1 ? at ( sub, 4 * n ) : QByteArray{};
+        for ( int i = 0; !raw && i < n; ++i )
+        {
+            if ( subCount > 1 && 4 * i + 4 > offsets.size () )
+                break;
+            const auto pos       = subCount == 1 ? sub : u32 ( offsets, 4 * i );
+            const auto directory = at ( pos, 2 + 512 * 12 );
+            if ( directory.size () < 2 )
+                continue;
+            const int entries = u16 ( directory, 0 );
+            for ( int j = 0, p = 2; j < entries && p + 12 <= directory.size (); ++j, p += 12 )
+            {
+                const auto tag = u16 ( directory, p );
+                if ( tag == 33422 || ( tag == 262 && u16 ( directory, p + 8 ) == 32803 ) )
+                {
+                    raw = true;
+                    break;
+                }
+            }
+        }
     }
     if ( !raw )
         return {};
@@ -214,7 +245,8 @@ struct Decode
     Apartment  com;
     QByteArray data;
 #ifdef ASTRA_USE_RAW
-    bool cameraRaw = false;
+    bool cameraRaw     = false;
+    int  floatChannels = 0;
 #endif
     std::unique_ptr<Dds> dds;
 #ifdef ASTRA_USE_HEIF
@@ -272,8 +304,10 @@ struct Decode
 #ifdef ASTRA_USE_RAW
         // Only formats already identified as camera RAW use this decoder.
         if ( key != "jxr" && key != "avif" && key != "heic" && key != "heif"
-             && NativeRaw::probe ( data, size, orientation ) )
+             && NativeRaw::probe ( data, size, orientation, floatChannels ) )
         {
+            if ( floatChannels && dev->property ( "astraDngChannels" ).isValid () )
+                dev->setProperty ( "astraDngChannels", floatChannels );
             cameraRaw = true;
             return;
         }
@@ -414,12 +448,18 @@ public:
 #ifdef ASTRA_USE_RAW
         if ( s.cameraRaw )
         {
-            if ( NativeRaw::read ( s.data, s.size, target, out ) )
+            const bool rawSamples = device ()->property ( "astraDngOriginal" ).toBool ();
+            bool       enhanced   = false;
+            if ( NativeRaw::read ( s.data, s.size, target, out, rawSamples, enhanced ) )
             {
+                if ( device ()->property ( "astraDngEnhanced" ).isValid () )
+                    device ()->setProperty ( "astraDngEnhanced", enhanced );
                 current = next++;
                 *image  = std::move ( out );
                 return true;
             }
+            if ( rawSamples )
+                return false; // A rendered fallback cannot supply raw samples.
             // A vendor WIC decoder may know a compression variant LibRaw
             // identifies but cannot unpack. Keep the reader geometry stable.
             const auto original  = s.size;
