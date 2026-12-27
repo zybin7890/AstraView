@@ -298,8 +298,7 @@ void Window::prepareChrome ()
     connect ( hdr, &QToolButton::clicked, this, &Window::hdrInfo );
     auto imageButton = barButton ( "pictureButton", "图像", 73 );
     connect ( imageButton, &QToolButton::clicked, this, &Window::displayPopup );
-    imageButton->setIcon ( icon ( Glyph::ImageFit ) );
-    imageButton->setIconSize ( QSize ( 24, 24 ) );
+    imageButton->setIconSize ( QSize ( 28, 18 ) );
     imageButton->setToolButtonStyle ( Qt::ToolButtonTextBesideIcon );
     barButton ( "slideButton", "幻灯片放映", 82, slideMenu );
     barButton ( "copyButton", "复制到", 61, copyMenu );
@@ -317,7 +316,7 @@ void Window::prepareChrome ()
         canvas->setFocus ();
     };
     for ( auto m : { fileMenu, slideMenu, copyMenu, pictureMenu, zoomMenu, groupMenu, bookmarkMenu, contextMenu } )
-        connect ( m, &QMenu::aboutToHide, this, closeHint );
+        connect ( m, &QMenu::aboutToHide, &chromeTimer, closeHint );
 
     bottom = new QWidget ( sheet );
     bottom->setObjectName ( "bottomControls" );
@@ -520,6 +519,14 @@ void Window::refreshBars ()
         return;
     updateTitle ();
     refreshActions ();
+    auto imageButton = commands->findChild<QToolButton*> ( "pictureButton" );
+    if ( imageButton->property ( "viewMode" ) != int ( prefs.mode ) )
+    {
+        imageButton->setProperty ( "viewMode", int ( prefs.mode ) );
+        imageButton->setIcon ( modeIcon ( prefs.mode, false ) );
+        auto active = actions.value ( "mode" + QString::number ( int ( prefs.mode ) ) );
+        imageButton->setAccessibleDescription ( active ? active->text () : QString () );
+    }
     pinTop->setChecked ( prefs.lockTop );
     pinBottom->setChecked ( prefs.lockBottom );
     turnLeft->setEnabled ( entries.size () > 1 );

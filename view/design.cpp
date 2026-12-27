@@ -97,12 +97,22 @@ public:
             p->setBrush ( checked ? tint : QColor ( 32, 32, 32, 80 ) );
             if ( element == PE_IndicatorRadioButton )
             {
+                if ( checked )
+                {
+                    if ( w && w->window ()->objectName () == "picturePopup" )
+                        tint = QColor ( "#f3f3f3" );
+                    else if ( opt->state & State_Enabled )
+                        tint = QColor ( "#329afa" );
+                    p->setBrush ( QColor ( 25, 25, 25, 98 ) );
+                    p->setPen ( QPen ( tint, 1.0 ) );
+                }
                 p->drawEllipse ( box );
                 if ( checked )
                 {
-                    p->setBrush ( Qt::white );
+                    p->setBrush ( tint );
                     p->setPen ( Qt::NoPen );
-                    p->drawEllipse ( c, 2.7, 2.7 );
+                    const auto radius = qMin ( box.width (), box.height () ) * .32;
+                    p->drawEllipse ( c, radius, radius );
                 }
             }
             else
@@ -478,15 +488,6 @@ QPixmap symbol ( Glyph glyph, QColor color )
     case Glyph::Hdr:
         rect ( 3, 3, 18, 18 );
         line ( 8, 12, 16, 12 );
-        break;
-    case Glyph::ImageFit:
-        rect ( 1, 5, 22, 14 );
-        line ( 4, 8, 8, 12 );
-        line ( 4, 8, 7, 8 );
-        line ( 4, 8, 4, 11 );
-        line ( 20, 16, 16, 12 );
-        line ( 20, 16, 17, 16 );
-        line ( 20, 16, 20, 13 );
         break;
     }
     p.end ();

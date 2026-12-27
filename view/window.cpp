@@ -941,7 +941,7 @@ void Window::mode ( Mode m )
     prefs.mode    = m;
     if ( current < 0 )
     {
-        refreshActions ();
+        refreshBars ();
         return;
     }
     if ( pairMode ( m ) || pairMode ( previous ) || m == Mode::Scroll || previous == Mode::Scroll )
@@ -983,7 +983,7 @@ void Window::batch ()
     auto selection = entries;
     if ( photo.page > 0 )
         selection[ current ].page = photo.page;
-    Converter dialog ( this, selection, current, effects, prefs.color );
+    Converter dialog ( this, selection, current, effects, prefs.color, &settings );
     dialog.exec ();
 }
 void Window::startMovie ()

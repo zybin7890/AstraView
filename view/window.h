@@ -152,6 +152,7 @@ private:
     void                     options ();
     void                     displayPopup ();
     void                     filePopup ();
+    static QIcon             modeIcon ( Mode mode, bool chosen );
     void                     openEditor ();
     void                     wallpaper ();
     void                     shortcutGuide ();

@@ -5,6 +5,7 @@
 #include "rasterfixtures.h"
 #include "window.h"
 
+#include <algorithm>
 #include <QApplication>
 #include <QBuffer>
 #include <QColorSpace>
@@ -18,10 +19,12 @@
 #include <QKeySequenceEdit>
 #include <QLabel>
 #include <QLineEdit>
+#include <QListWidget>
 #include <QMenu>
 #include <QMimeData>
 #include <QMovie>
 #include <QPainter>
+#include <QPlainTextEdit>
 #include <QProcess>
 #include <QPushButton>
 #include <QRadioButton>
@@ -116,6 +119,9 @@ private slots:
         styleApp ();
         QImageReader::setAllocationLimit ( 512 );
         auto logo = qEnvironmentVariable ( "ASTRA_VIEW_ICON" );
+        if ( !qEnvironmentVariableIsEmpty ( "ASTRA_VIEW_SHOTS" ) )
+            qInfo () << "Device pixel ratio" << qApp->primaryScreen ()->devicePixelRatio () << "Available"
+                     << qApp->primaryScreen ()->availableGeometry ().size ();
         if ( !logo.isEmpty () )
             qApp->setWindowIcon ( QIcon ( logo ) );
         gallery = dir.filePath ( "图册" );
@@ -296,6 +302,25 @@ private slots:
         auto page = readPhoto ( c.entries[ 1 ] );
         QVERIFY2 ( !page.image.isNull (), qPrintable ( page.error ) );
         QCOMPARE ( page.image, QImage ( second ) );
+        {
+            Converter exportPage ( nullptr, c.entries, 1, {}, true );
+            exportPage.show ();
+            auto mode   = exportPage.findChild<QComboBox*> ( "destinationMode" );
+            auto resize = exportPage.findChild<QComboBox*> ( "resizeMode" );
+            auto sub    = exportPage.findChild<QLineEdit*> ( "outputSubfolder" );
+            auto target = exportPage.findChild<QLineEdit*> ( "outputPreview" );
+            auto start  = exportPage.findChild<QPushButton*> ( "convertStart" );
+            auto open   = exportPage.findChild<QPushButton*> ( "showOutput" );
+            QVERIFY ( mode && resize && sub && target && start && open );
+            resize->setCurrentIndex ( int ( Resize::Original ) );
+            mode->setCurrentIndex ( 2 );
+            sub->setText ( "包旁导出" );
+            const auto path = dir.filePath ( "包旁导出/AstraView_画面 2.png" );
+            QTRY_COMPARE ( QDir::fromNativeSeparators ( target->text () ), path );
+            QTest::mouseClick ( start, Qt::LeftButton );
+            QTRY_VERIFY ( open->isVisible () );
+            QCOMPARE ( QImage ( path ), QImage ( second ) );
+        }
         c.entries[ 0 ].bytes += 1;
         QVERIFY ( readPhoto ( c.entries[ 0 ] ).image.isNull () );
         QString cfg = dir.filePath ( "archive.ini" );
@@ -1371,6 +1396,52 @@ private slots:
         QVERIFY ( !saved.value ( "previewUpdates", true ).toBool () );
         reopened.close ();
     }
+    void pictureMenuShortcuts ()
+    {
+        Window w ( dir.filePath ( "picture-menu.ini" ) );
+        w.resize ( 853, 820 );
+        w.show ();
+        w.open ( { first } );
+        QTRY_VERIFY ( w.loaded () );
+        w.popBar ( true, false );
+        auto picture = w.findChild<QToolButton*> ( "pictureButton" );
+        QVERIFY ( picture && !picture->icon ().isNull () );
+        const auto before = picture->icon ().pixmap ( 28, 18 ).toImage ();
+        auto       action = w.actions.value ( "prompts" );
+        QVERIFY ( action );
+        w.fileMenu->popup ( w.mapToGlobal ( QPoint ( 0, 56 ) ) );
+        QTRY_VERIFY ( w.fileMenu->isVisible () );
+        QVERIFY ( !w.fileMenu->actions ().contains ( action ) );
+        QVERIFY ( w.QWidget::actions ().contains ( action ) );
+        w.fileMenu->close ();
+        w.activateWindow ();
+        QTRY_VERIFY ( w.isActiveWindow () );
+        QTest::mouseClick ( picture, Qt::LeftButton );
+        QTRY_VERIFY ( qApp->activePopupWidget () );
+        auto popup = qApp->activePopupWidget ();
+        QVERIFY ( popup->objectName () == "picturePopup" );
+        auto stretch  = popup->findChild<QCheckBox*> ( "stretchSmall" );
+        auto strength = popup->findChild<QSlider*> ( "sharpness" );
+        QVERIFY ( stretch && strength );
+        const auto prior = w.prefs.canvas.stretch;
+        QTest::keyClick ( popup, Qt::Key_Z );
+        QTRY_COMPARE ( w.prefs.canvas.stretch, !prior );
+        QCOMPARE ( stretch->isChecked (), !prior );
+        auto label = popup->findChild<QPushButton*> ( "stretchLabel" );
+        QVERIFY ( label );
+        QTest::mouseClick ( label, Qt::LeftButton );
+        QTRY_COMPARE ( w.prefs.canvas.stretch, prior );
+        QCOMPARE ( stretch->isChecked (), prior );
+        QTest::keyClick ( popup, Qt::Key_S );
+        QTRY_VERIFY ( strength->isEnabled () );
+        QCOMPARE ( w.prefs.canvas.filter, 2 );
+        QTest::keyClick ( popup, Qt::Key_8 );
+        QTRY_VERIFY ( !qApp->activePopupWidget () );
+        QCOMPARE ( w.prefs.mode, Mode::Width );
+        QVERIFY ( picture->icon ().pixmap ( 28, 18 ).toImage () != before );
+        QCOMPARE ( picture->accessibleDescription (), QString ( "适合宽度" ) );
+        w.close ();
+    }
     void converterDropAndZoom ()
     {
         Converter dialog ( nullptr, { fromPath ( first ) }, 0, Effects{}, true );
@@ -1516,6 +1587,157 @@ private slots:
         QVERIFY ( original.open ( QIODevice::ReadOnly ) );
         QCOMPARE ( original.readAll (), bytes );
         dialog.close ();
+    }
+    void converterPresets ()
+    {
+        const auto config = dir.filePath ( "presets.ini" );
+        {
+            QSettings settings ( config, QSettings::IniFormat );
+            Converter dialog ( nullptr, { fromPath ( first ) }, 0, {}, true, &settings );
+            dialog.show ();
+            QVERIFY ( QTest::qWaitForWindowExposed ( &dialog ) );
+            auto action = dialog.findChild<QAction*> ( "editPresets" );
+            QVERIFY ( action );
+            for ( int pass = 0; pass < 2; ++pass )
+            {
+                QTimer inspect;
+                bool   edited = false;
+                connect (
+                    &inspect,
+                    &QTimer::timeout,
+                    &dialog,
+                    [ & ]
+                    {
+                        auto modal = qobject_cast<QDialog*> ( qApp->activeModalWidget () );
+                        if ( !modal )
+                            return;
+                        inspect.stop ();
+                        auto list   = modal->findChild<QListWidget*> ( "presetList" );
+                        auto width  = modal->findChild<QSpinBox*> ( "presetWidth" );
+                        auto height = modal->findChild<QSpinBox*> ( "presetHeight" );
+                        auto add    = modal->findChild<QPushButton*> ( "presetAdd" );
+                        auto reset  = modal->findChild<QPushButton*> ( "presetReset" );
+                        auto save   = modal->findChild<QPushButton*> ( "presetSave" );
+                        if ( !list || !width || !height || !add || !save || !reset )
+                        {
+                            modal->reject ();
+                            return;
+                        }
+                        const auto before = list->count ();
+                        if ( pass == 0 )
+                        {
+                            QTest::mouseClick ( add, Qt::LeftButton );
+                            width->setValue ( 312 );
+                            height->setValue ( 208 );
+                            edited = list->count () == before + 1 && list->currentItem ()->text () == "312 × 208";
+                            snapshot ( modal, "edit-presets" );
+                            QTest::mouseClick ( save, Qt::LeftButton );
+                        }
+                        else
+                        {
+                            QTest::mouseClick ( reset, Qt::LeftButton );
+                            edited = list->count () == before - 1;
+                            QTest::keyClick ( modal, Qt::Key_Escape );
+                        }
+                    }
+                );
+                inspect.start ( 50 );
+                action->trigger ();
+                QVERIFY ( edited );
+            }
+        }
+        QSettings saved ( config, QSettings::IniFormat );
+        Converter dialog ( nullptr, { fromPath ( first ) }, 0, {}, true, &saved );
+        dialog.show ();
+        QVERIFY ( QTest::qWaitForWindowExposed ( &dialog ) );
+        auto sizes   = dialog.findChild<QToolButton*> ( "sizes" );
+        auto preview = dialog.findChild<QWidget*> ( "convertPreview" );
+        QVERIFY ( sizes && preview );
+        auto menu    = sizes->menu ();
+        auto actions = menu->actions ();
+        auto item    = std::find_if (
+            actions.begin (),
+            actions.end (),
+            [] ( auto a )
+            {
+                return a->text () == "312 × 208";
+            }
+        );
+        QVERIFY ( item != actions.end () );
+        menu->popup ( sizes->mapToGlobal ( QPoint ( 0, sizes->height () ) ) );
+        QTRY_VERIFY ( menu->isVisible () );
+        menu->setActiveAction ( *item );
+        QTest::keyClick ( menu, Qt::Key_Return );
+        QTRY_VERIFY ( preview->accessibleDescription ().contains ( "139 × 208" ) );
+        dialog.reject ();
+    }
+    void converterDestinations ()
+    {
+        const QString a = dir.filePath ( "左侧 & A" ), b = dir.filePath ( "右侧 B" );
+        QVERIFY ( QDir ().mkpath ( a ) && QDir ().mkpath ( b ) );
+        const auto one = a + "/原图.png", two = b + "/原图.png";
+        fixture ( one, Qt::blue );
+        fixture ( two, Qt::red );
+        auto bytes = [] ( const QString& path )
+        {
+            QFile f ( path );
+            return f.open ( QIODevice::ReadOnly ) ? f.readAll () : QByteArray{};
+        };
+        const auto left = bytes ( one ), right = bytes ( two );
+        QVERIFY ( !left.isEmpty () && left != right );
+        Converter c ( nullptr, { fromPath ( one ), fromPath ( two ) }, 0, {}, true );
+        c.show ();
+        QVERIFY ( QTest::qWaitForWindowExposed ( &c ) );
+        auto mode    = c.findChild<QComboBox*> ( "destinationMode" );
+        auto sub     = c.findChild<QLineEdit*> ( "outputSubfolder" );
+        auto target  = c.findChild<QLineEdit*> ( "outputPreview" );
+        auto prefix  = c.findChild<QLineEdit*> ( "prefix" );
+        auto all     = c.findChild<QPushButton*> ( "all" );
+        auto start   = c.findChild<QPushButton*> ( "convertStart" );
+        auto open    = c.findChild<QPushButton*> ( "showOutput" );
+        auto status  = c.findChild<QLabel*> ( "conversionStatus" );
+        auto errors  = c.findChild<QPlainTextEdit*> ();
+        auto threads = c.findChild<QComboBox*> ( "threads" );
+        auto area    = c.findChild<QScrollArea*> ();
+        QVERIFY ( mode && sub && target && prefix && all && start && open && status && errors && threads && area );
+        QTest::mouseClick ( all, Qt::LeftButton );
+        prefix->clear ();
+        mode->setCurrentIndex ( 2 );
+        sub->setText ( "../bad" );
+        QVERIFY ( !start->isEnabled () );
+        sub->setText ( "预览" );
+        QTRY_COMPARE ( QDir::fromNativeSeparators ( target->text () ), a + "/预览/原图.png" );
+        area->ensureWidgetVisible ( target );
+        snapshot ( &c, "converter-output" );
+        QTest::mouseClick ( start, Qt::LeftButton );
+        QTRY_VERIFY ( open->isVisible () && open->menu () );
+        QCOMPARE ( open->menu ()->actions ().size (), 2 );
+        for ( auto dir : { a, b } )
+            QVERIFY ( QFileInfo::exists ( dir + "/预览/原图.png" ) );
+        mode->setCurrentIndex ( 1 );
+        QTest::mouseClick ( start, Qt::LeftButton );
+        QTRY_VERIFY ( open->isVisible () && open->menu () );
+        QVERIFY ( QFileInfo::exists ( a + "/原图 (2).png" ) && QFileInfo::exists ( b + "/原图 (2).png" ) );
+        mode->setCurrentIndex ( 2 );
+        sub->setText ( "混合" );
+        QFile blocked ( a + "/混合" );
+        QVERIFY ( blocked.open ( QIODevice::WriteOnly ) );
+        blocked.write ( "preserve" );
+        blocked.close ();
+        QTest::mouseClick ( start, Qt::LeftButton );
+        QTRY_VERIFY ( errors->isVisible () && status->text ().contains ( "已保存 1 张，失败 1 张" ) );
+        QVERIFY ( !open->menu () && open->isVisible () );
+        QCOMPARE ( bytes ( blocked.fileName () ), QByteArray ( "preserve" ) );
+        QVERIFY ( QFileInfo::exists ( b + "/混合/原图.png" ) );
+        sub->setText ( "停止" );
+        threads->setCurrentIndex ( 1 );
+        start->click ();
+        start->click ();
+        QTRY_VERIFY ( status->text ().contains ( "已停止" ) );
+        QVERIFY ( !QFileInfo::exists ( b + "/停止" ) );
+        QCOMPARE ( bytes ( one ), left );
+        QCOMPARE ( bytes ( two ), right );
+        c.close ();
     }
     void batchDialog ()
     {
@@ -1669,7 +1891,7 @@ private slots:
         QCOMPARE ( QDir ( target ).entryList ( { "*.png" }, QDir::Files ).size (), 1 );
         QTRY_VERIFY ( !preview->accessibleDescription ().contains ( QFileInfo ( name ).fileName () ) );
         snapshot ( &c, "compact-result" );
-        c.resize ( 1488, 865 );
+        c.resize ( QSize ( 1488, 865 ).boundedTo ( c.screen ()->availableGeometry ().size () - QSize ( 18, 65 ) ) );
         QTRY_VERIFY ( fit->isVisible () && fit->isChecked () );
         QTest::mouseClick ( fit, Qt::LeftButton, {}, QPoint ( 7, fit->height () / 2 ) );
         QVERIFY ( !fit->isChecked () );

@@ -74,8 +74,7 @@ enum class Glyph
     Text,
     Rename,
     List,
-    Hdr,
-    ImageFit
+    Hdr
 };
 QIcon        icon ( Glyph glyph, QColor color = light );
 QToolButton* tool ( Glyph, const QString& name, const QString& tip, int side = 36 );

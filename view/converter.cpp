@@ -2,6 +2,7 @@
 
 #include "design.h"
 
+#include <algorithm>
 #include <cmath>
 #include <QActionGroup>
 #include <QButtonGroup>
@@ -17,6 +18,7 @@
 #include <QHeaderView>
 #include <QLabel>
 #include <QLineEdit>
+#include <QListWidget>
 #include <QLocale>
 #include <QMenu>
 #include <QMessageBox>
@@ -29,6 +31,7 @@
 #include <QRadioButton>
 #include <QScreen>
 #include <QScrollArea>
+#include <QSettings>
 #include <QShortcut>
 #include <QSignalBlocker>
 #include <QSpinBox>
@@ -45,6 +48,19 @@ namespace view
 {
 namespace
 {
+enum class Destination
+{
+    Custom,
+    Original,
+    Subfolder,
+    Pictures
+};
+const QList<QSize> defaultSizes =
+    { { 640, 480 }, { 1280, 720 }, { 1920, 1080 }, { 2560, 1440 }, { 3840, 2160 }, { 1080, 1080 }, { 1080, 1920 } };
+QString sizeLabel ( QSize size )
+{
+    return QString ( "%1 × %2" ).arg ( size.width () ).arg ( size.height () );
+}
 QString transferSize ( qint64 bytes )
 {
     return QLocale::c ().formattedDataSize ( bytes, bytes >= 1024 * 1024 ? 2 : 1, QLocale::DataSizeTraditionalFormat );
@@ -370,7 +386,14 @@ public:
         e->accept ();
     }
 };
-Converter::Converter ( QWidget* owner, const QList<Entry>& items, int current, const Effects& value, bool manage )
+Converter::Converter (
+    QWidget*            owner,
+    const QList<Entry>& items,
+    int                 current,
+    const Effects&      value,
+    bool                manage,
+    QSettings*          settings
+)
     : QDialog ( owner )
     , effects ( value )
     , color ( manage )
@@ -534,42 +557,7 @@ Converter::Converter ( QWidget* owner, const QList<Entry>& items, int current, c
     sizes = optionButton ( Glyph::Down, "sizes", "常用尺寸和交换宽高" );
     sizeFields->addWidget ( sizes );
     size->addLayout ( sizeFields );
-    auto swap = sizes->menu ()->addAction ( "交换宽高" );
-    connect (
-        swap,
-        &QAction::triggered,
-        this,
-        [ this ]
-        {
-            const int oldWidth = widthField->value ();
-            widthField->setValue ( heightField->value () );
-            heightField->setValue ( oldWidth );
-        }
-    );
-    sizes->menu ()->addSeparator ();
-    for (
-        auto s :
-        { QSize ( 640, 480 ),
-            QSize ( 1280, 720 ),
-            QSize ( 1920, 1080 ),
-            QSize ( 2560, 1440 ),
-            QSize ( 3840, 2160 ),
-            QSize ( 1080, 1080 ),
-            QSize ( 1080, 1920 ) }
-    )
-    {
-        auto a = sizes->menu ()->addAction ( QString ( "%1 × %2" ).arg ( s.width () ).arg ( s.height () ) );
-        connect (
-            a,
-            &QAction::triggered,
-            this,
-            [ this, s ]
-            {
-                widthField->setValue ( s.width () );
-                heightField->setValue ( s.height () );
-            }
-        );
-    }
+    setupSizes ( settings );
     enlarge = new QCheckBox ( "按指定尺寸放大小图像" );
     size->addWidget ( enlarge );
     fields->addSpacing ( 9 );
@@ -586,6 +574,7 @@ Converter::Converter ( QWidget* owner, const QList<Entry>& items, int current, c
     quality->setRange ( 1, 100 );
     quality->setValue ( 80 );
     threads = new Combo;
+    threads->setObjectName ( "threads" );
     threads->addItems ( { "自动", "1", "2", "3", "4" } );
     formatSettings  = optionButton ( Glyph::Sliders, "formatSettings", "PNG 和 JPEG 编码选项" );
     auto formatMenu = formatSettings->menu ();
@@ -628,6 +617,12 @@ Converter::Converter ( QWidget* owner, const QList<Entry>& items, int current, c
     auto output = group ( fields, "输出文件夹" );
     output->setSpacing ( 7 );
     output->setContentsMargins ( 10, 10, 10, 10 );
+    location = new Combo;
+    location->setObjectName ( "destinationMode" );
+    location->setAccessibleName ( "保存位置" );
+    location->addItems ( { "指定文件夹", "每张原图所在的文件夹", "每张原图旁的子文件夹", "系统图片文件夹" } );
+    location->setToolTip ( "压缩包内的图片使用压缩包所在目录。剪贴板图片使用系统图片文件夹。" );
+    output->addWidget ( location );
     auto pathRow = new QHBoxLayout;
     folder       = new QLineEdit;
     folder->setObjectName ( "destination" );
@@ -636,6 +631,13 @@ Converter::Converter ( QWidget* owner, const QList<Entry>& items, int current, c
     pathRow->addWidget ( folder, 1 );
     pathRow->addWidget ( choose );
     output->addLayout ( pathRow );
+    subfolder = new QLineEdit ( "AstraView" );
+    subfolder->setObjectName ( "outputSubfolder" );
+    subfolder->setAccessibleName ( "子文件夹名" );
+    subfolder->setPlaceholderText ( "输入一个子文件夹名" );
+    subfolder->setMaxLength ( 120 );
+    subfolder->hide ();
+    output->addWidget ( subfolder );
     output->addWidget ( label ( "文件名前缀" ) );
     prefix = new QLineEdit ( "AstraView_" );
     prefix->setObjectName ( "prefix" );
@@ -643,6 +645,12 @@ Converter::Converter ( QWidget* owner, const QList<Entry>& items, int current, c
     prefix->setPlaceholderText ( "不加前缀" );
     prefix->setMaxLength ( 64 );
     output->addWidget ( prefix );
+    output->addWidget ( label ( "保存位置预览" ) );
+    outputTarget = new QLineEdit;
+    outputTarget->setObjectName ( "outputPreview" );
+    outputTarget->setAccessibleName ( "保存位置预览" );
+    outputTarget->setReadOnly ( true );
+    output->addWidget ( outputTarget );
     auto hint = label ( "同名自动编号，保留原文件。动画导出首帧。", "font-size:12px;color:#bdbdbd" );
     hint->setWordWrap ( true );
     output->addWidget ( hint );
@@ -766,6 +774,21 @@ Converter::Converter ( QWidget* owner, const QList<Entry>& items, int current, c
                 folder->setText ( QDir::toNativeSeparators ( dir ) );
         }
     );
+    connect (
+        location,
+        &QComboBox::currentIndexChanged,
+        this,
+        [ this, choose ] ( int index )
+        {
+            const auto mode = Destination ( index );
+            folder->setVisible ( mode == Destination::Custom );
+            choose->setVisible ( mode == Destination::Custom );
+            subfolder->setVisible ( mode == Destination::Subfolder );
+            updateOutput ();
+        }
+    );
+    for ( auto field : { folder, subfolder } )
+        connect ( field, &QLineEdit::textChanged, this, &Converter::updateOutput );
     connect ( list, &QTreeWidget::itemChanged, this, &Converter::recount );
     connect ( list, &QTreeWidget::currentItemChanged, this, &Converter::queuePreview );
     connect ( resizeMode, &QComboBox::currentIndexChanged, this, &Converter::updateFields );
@@ -785,7 +808,8 @@ Converter::Converter ( QWidget* owner, const QList<Entry>& items, int current, c
         this,
         [ this ]
         {
-            QDesktopServices::openUrl ( QUrl::fromLocalFile ( options.destination ) );
+            if ( savedFolders.size () == 1 )
+                QDesktopServices::openUrl ( QUrl::fromLocalFile ( *savedFolders.constBegin () ) );
         }
     );
     connect (
@@ -816,6 +840,225 @@ Converter::~Converter ()
         token->store ( true );
     if ( previewToken )
         previewToken->store ( true );
+}
+void Converter::setupSizes ( QSettings* settings )
+{
+    auto menu = sizes->menu ();
+    auto swap = menu->addAction ( "交换宽高" );
+    connect (
+        swap,
+        &QAction::triggered,
+        this,
+        [ this ]
+        {
+            const auto previous = widthField->value ();
+            widthField->setValue ( heightField->value () );
+            heightField->setValue ( previous );
+        }
+    );
+    menu->addSeparator ();
+    auto end  = menu->addSeparator ();
+    auto edit = menu->addAction ( "编辑预设…" );
+    edit->setObjectName ( "editPresets" );
+    const auto fill = [ menu, end ] ( const QList<QSize>& values )
+    {
+        for ( auto action : menu->actions () )
+            if ( action->data ().isValid () )
+                delete action;
+        for ( const auto size : values )
+        {
+            auto action = new QAction ( sizeLabel ( size ), menu );
+            action->setData ( size );
+            menu->insertAction ( end, action );
+        }
+    };
+    const QString key = "converter/presetSizes";
+    QList<QSize>  presets;
+    if ( settings )
+    {
+        const auto stored = settings->value ( key ).toList ();
+        for ( const auto& value : stored )
+        {
+            const auto size = value.toSize ();
+            if ( !size.isEmpty () && size.width () <= 65535 && size.height () <= 65535 && !presets.contains ( size ) )
+                presets.append ( size );
+        }
+    }
+    fill ( presets.isEmpty () ? defaultSizes : presets );
+    connect (
+        menu,
+        &QMenu::triggered,
+        this,
+        [ this ] ( QAction* action )
+        {
+            const auto size = action->data ().toSize ();
+            if ( size.isEmpty () )
+                return;
+            widthField->setValue ( size.width () );
+            heightField->setValue ( size.height () );
+        }
+    );
+    connect (
+        edit,
+        &QAction::triggered,
+        this,
+        [ this, settings, key, fill ]
+        {
+            const auto result = editPresets ();
+            if ( result.isEmpty () )
+                return;
+            fill ( result );
+            if ( !settings )
+                return;
+            if ( result == defaultSizes )
+                settings->remove ( key );
+            else
+            {
+                QVariantList stored;
+                for ( auto size : result )
+                    stored.append ( size );
+                settings->setValue ( key, stored );
+            }
+            settings->sync ();
+        }
+    );
+}
+QList<QSize> Converter::editPresets ()
+{
+    auto    menu = sizes->menu ();
+    QDialog dialog ( this );
+    dialog.setObjectName ( "presetDialog" );
+    dialog.setWindowTitle ( "编辑尺寸预设" );
+    dialog.setWindowFlag ( Qt::WindowContextHelpButtonHint, false );
+    dialog.resize ( QSize ( 396, 436 ).boundedTo ( screen ()->availableGeometry ().size () - QSize ( 22, 68 ) ) );
+    dialog.setStyleSheet ( R"(
+            #presetDialog { background:#252525; }
+            QListWidget { border:1px solid #414141;background:#1c1c1c;border-radius:8px;outline:none; }
+            QListWidget::item { padding:6px 10px; }
+            QListWidget::item:hover { background:#303030; }
+            QListWidget::item:selected { background:#244d73; color:white; }
+            QPushButton { padding:6px 14px;min-height:18px; }
+            QPushButton#presetSave { background:#0078d4; }
+            QPushButton#presetSave:hover { background:#168aea; }
+        )" );
+    auto body = new QVBoxLayout ( &dialog );
+    body->setContentsMargins ( 16, 14, 16, 14 );
+    body->setSpacing ( 10 );
+    body->addWidget ( label ( "常用尺寸", "font-size:15px;color:white;font-weight:600" ) );
+    auto hint = label ( "选择一行可修改宽高，拖动可排序。", "color:#bebebe" );
+    hint->setWordWrap ( true );
+    body->addWidget ( hint );
+    auto list = new QListWidget;
+    list->setObjectName ( "presetList" );
+    list->setAccessibleName ( "常用尺寸" );
+    list->setDragDropMode ( QAbstractItemView::InternalMove );
+    list->setDefaultDropAction ( Qt::MoveAction );
+    body->addWidget ( list, 1 );
+    auto row    = new QHBoxLayout;
+    auto width  = pixels ( "预设宽度", "W", widthField->value () );
+    auto height = pixels ( "预设高度", "H", heightField->value () );
+    width->setObjectName ( "presetWidth" );
+    height->setObjectName ( "presetHeight" );
+    row->addWidget ( width, 1 );
+    row->addWidget ( height, 1 );
+    auto add    = button ( "添加", "presetAdd" );
+    auto remove = button ( "删除", "presetRemove" );
+    row->addWidget ( add );
+    row->addWidget ( remove );
+    body->addLayout ( row );
+    auto footer = new QHBoxLayout;
+    auto reset  = button ( "重置", "presetReset" );
+    auto cancel = button ( "取消", "presetCancel" );
+    auto accept = button ( "确定", "presetSave" );
+    footer->addWidget ( reset );
+    footer->addStretch ();
+    footer->addWidget ( cancel );
+    footer->addWidget ( accept );
+    body->addLayout ( footer );
+    auto insert = [ list ] ( QSize size )
+    {
+        auto item = new QListWidgetItem ( sizeLabel ( size ), list );
+        item->setData ( Qt::UserRole, size );
+        return item;
+    };
+    for ( auto action : menu->actions () )
+        if ( action->data ().isValid () )
+            insert ( action->data ().toSize () );
+    auto select = [ = ] ( QListWidgetItem* item )
+    {
+        remove->setEnabled ( list->count () > 1 );
+        if ( !item )
+            return;
+        const auto           size = item->data ( Qt::UserRole ).toSize ();
+        const QSignalBlocker bw ( width ), bh ( height );
+        width->setValue ( size.width () );
+        height->setValue ( size.height () );
+    };
+    connect ( list, &QListWidget::currentItemChanged, &dialog, select );
+    list->setCurrentRow ( 0 );
+    for ( auto field : { width, height } )
+        connect (
+            field,
+            &QSpinBox::valueChanged,
+            &dialog,
+            [ = ]
+            {
+                if ( auto item = list->currentItem () )
+                {
+                    const QSize size ( width->value (), height->value () );
+                    item->setData ( Qt::UserRole, size );
+                    item->setText ( sizeLabel ( size ) );
+                }
+            }
+        );
+    connect (
+        add,
+        &QPushButton::clicked,
+        &dialog,
+        [ =, this ]
+        {
+            auto item = insert ( QSize ( widthField->value (), heightField->value () ) );
+            list->setCurrentItem ( item );
+            list->scrollToItem ( item );
+            width->setFocus ();
+            width->selectAll ();
+        }
+    );
+    connect (
+        remove,
+        &QPushButton::clicked,
+        &dialog,
+        [ = ]
+        {
+            if ( list->count () > 1 )
+                delete list->takeItem ( list->currentRow () );
+            select ( list->currentItem () );
+        }
+    );
+    connect (
+        reset,
+        &QPushButton::clicked,
+        &dialog,
+        [ = ]
+        {
+            list->clear ();
+            for ( auto size : defaultSizes )
+                insert ( size );
+            list->setCurrentRow ( 0 );
+        }
+    );
+    connect ( cancel, &QPushButton::clicked, &dialog, &QDialog::reject );
+    connect ( accept, &QPushButton::clicked, &dialog, &QDialog::accept );
+    if ( dialog.exec () != QDialog::Accepted )
+        return {};
+    QList<QSize> result;
+    for ( int i = 0; i < list->count (); ++i )
+    {
+        const auto size = list->item ( i )->data ( Qt::UserRole ).toSize ();
+        if ( !result.contains ( size ) )
+            result.append ( size );
+    }
+    return result;
 }
 void Converter::resizeEvent ( QResizeEvent* event )
 {
@@ -903,12 +1146,49 @@ void Converter::recount ()
         if ( list->topLevelItem ( i )->checkState ( 0 ) == Qt::Checked )
             ++n;
     count->setText ( QString ( "已选 %1 / %2" ).arg ( n ).arg ( entries.size () ) );
-    start->setEnabled ( n > 0 );
+    hasSelection = n > 0;
+    updateOutput ();
     count->setVisible ( entries.size () > 1 );
     for ( auto name : { "all", "none" } )
         findChild<QPushButton*> ( name )->setVisible ( entries.size () > 1 );
     summary->clear ();
     summary->hide ();
+}
+QString Converter::outputFolder ( const Entry& entry ) const
+{
+    const auto mode = Destination ( location->currentIndex () );
+    if ( mode == Destination::Custom )
+        return QDir::fromNativeSeparators ( folder->text ().trimmed () );
+    // Never interpret an archive member name as a destination on disk.
+    const auto base = mode == Destination::Pictures || entry.clipboard ()
+                        ? QStandardPaths::writableLocation ( QStandardPaths::PicturesLocation )
+                        : QFileInfo ( entry.path ).absolutePath ();
+    if ( mode != Destination::Subfolder || base.isEmpty () )
+        return base;
+    const auto name = subfolder->text ();
+    if ( name.isEmpty () || validatedStem ( name ) != name )
+        return {};
+    return QDir ( base ).filePath ( name );
+}
+void Converter::updateOutput ()
+{
+    if ( running )
+        return;
+    auto       index = list->indexOfTopLevelItem ( list->currentItem () );
+    const auto path  = index >= 0 && index < entries.size () ? outputFolder ( entries.at ( index ) ) : QString ();
+    const bool valid = !path.isEmpty () && QDir::isAbsolutePath ( path );
+    start->setEnabled ( hasSelection && valid );
+    QString text;
+    if ( index < 0 )
+        text = "请先添加图片";
+    else if ( !valid )
+        text = Destination ( location->currentIndex () ) == Destination::Subfolder ? "请输入一个有效的子文件夹名"
+                                                                                   : "请指定完整的文件夹路径";
+    else
+        text = QDir::toNativeSeparators ( QDir ( path ).filePath ( previewName ) );
+    outputTarget->setText ( text );
+    outputTarget->setToolTip ( Qt::convertFromPlainText ( text ) );
+    outputTarget->setStyleSheet ( valid || index < 0 ? "color:#dfdfdf" : "color:#ffb197" );
 }
 void Converter::updateFields ()
 {
@@ -931,7 +1211,6 @@ void Converter::updateFields ()
 Conversion Converter::values () const
 {
     Conversion o;
-    o.destination = QDir::fromNativeSeparators ( folder->text ().trimmed () );
     o.effects     = adjust->isChecked () ? effects : Effects{};
     o.manageColor = color;
     o.format      = format->currentData ().toString ().toLatin1 ();
@@ -955,6 +1234,8 @@ void Converter::queuePreview ()
         return;
     if ( previewToken )
         previewToken->store ( true );
+    previewName.clear ();
+    updateOutput ();
     delay.start ();
 }
 void Converter::renderPreview ()
@@ -975,7 +1256,12 @@ void Converter::renderPreview ()
         {
             watcher->deleteLater ();
             if ( !cancelled ( cancel ) )
-                preview->populate ( watcher->result (), key );
+            {
+                const auto result = watcher->result ();
+                previewName       = result.filename;
+                updateOutput ();
+                preview->populate ( result, key );
+            }
         }
     );
     watcher->setFuture (
@@ -990,11 +1276,11 @@ void Converter::renderPreview ()
 void Converter::begin ()
 {
     options = values ();
-    if ( options.destination.isEmpty () || !QDir::isAbsolutePath ( options.destination )
-         || !QDir ().mkpath ( options.destination ) )
+    savedFolders.clear ();
+    if ( auto menu = open->menu () )
     {
-        QMessageBox::warning ( this, "输出文件夹", "请指定可写的绝对目录。" );
-        return;
+        open->setMenu ( nullptr );
+        menu->deleteLater ();
     }
     delay.stop ();
     if ( previewToken )
@@ -1039,23 +1325,40 @@ void Converter::next ()
             watcher,
             &QFutureWatcherBase::finished,
             this,
-            [ this, watcher, entry ]
+            [ this, watcher, entry, n ]
             {
                 auto result = watcher->result ();
                 watcher->deleteLater ();
                 if ( result.error.isEmpty () )
+                {
+                    savedFolders.insert ( QFileInfo ( result.path ).absolutePath () );
+                    QSignalBlocker block ( list );
+                    list->topLevelItem ( n )->setToolTip (
+                        0,
+                        Qt::convertFromPlainText (
+                            entry.location () + "\n已保存到 " + QDir::toNativeSeparators ( result.path )
+                        )
+                    );
                     ++succeeded;
+                }
                 else if ( !cancelled ( token ) )
                     errors->appendPlainText ( entry.label () + "  ·  " + result.error );
                 bar->setValue ( ++progress );
                 next ();
             }
         );
+        auto task        = options;
+        task.destination = outputFolder ( entry );
         watcher->setFuture (
             QtConcurrent::run (
-                [ entry, o = options, cancel = token ]
+                [ entry, task, cancel = token ]
                 {
-                    return convertOne ( entry, o, cancel );
+                    if ( cancelled ( cancel ) )
+                        return Converted{ {}, "已取消" };
+                    if ( task.destination.isEmpty () || !QDir::isAbsolutePath ( task.destination )
+                         || !QDir ().mkpath ( task.destination ) )
+                        return Converted{ {}, "无法创建输出文件夹 " + QDir::toNativeSeparators ( task.destination ) };
+                    return convertOne ( entry, task, cancel );
                 }
             )
         );
@@ -1072,6 +1375,32 @@ void Converter::finish ()
     inputs->setEnabled ( true );
     start->setText ( "重新开始" );
     start->setEnabled ( true );
+    if ( savedFolders.size () > 1 )
+    {
+        auto menu  = new QMenu ( open );
+        auto paths = savedFolders.values ();
+        std::sort ( paths.begin (), paths.end () );
+        for ( const auto& path : paths )
+        {
+            const auto name   = QDir::toNativeSeparators ( path );
+            auto       action = menu->addAction (
+                menu->fontMetrics ().elidedText ( name, Qt::ElideMiddle, 450 ).replace ( "&", "&&" )
+            );
+            action->setToolTip ( Qt::convertFromPlainText ( name ) );
+            action->setData ( path );
+        }
+        menu->setToolTipsVisible ( true );
+        connect (
+            menu,
+            &QMenu::triggered,
+            this,
+            [] ( QAction* action )
+            {
+                QDesktopServices::openUrl ( QUrl::fromLocalFile ( action->data ().toString () ) );
+            }
+        );
+        open->setMenu ( menu );
+    }
     open->setVisible ( succeeded > 0 );
     errors->setVisible ( !errors->toPlainText ().isEmpty () );
     queuePreview ();

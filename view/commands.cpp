@@ -62,7 +62,6 @@ void Window::prepareActions ()
         m->setObjectName ( id );
         return m;
     };
-    fileMenu     = menu ( "文件", "fileMenu" );
     contextMenu  = menu ( "右键菜单", "contextMenu" );
     zoomMenu     = menu ( "缩放", "zoomMenu" );
     pictureMenu  = menu ( "图像", "pictureMenu" );
@@ -223,7 +222,7 @@ void Window::prepareActions ()
     act (
         "reveal",
         "在文件管理器中显示",
-        { "Ctrl+Return", "Ctrl+Enter" },
+        { "Ctrl+Enter", "Ctrl+Return" },
         [ this ]
         {
             reveal ();
@@ -280,7 +279,7 @@ void Window::prepareActions ()
     );
     act (
         "convert",
-        "转换图片…",
+        "转换图片（旋转 / 裁剪）…",
         { "Ctrl+T" },
         [ this ]
         {
