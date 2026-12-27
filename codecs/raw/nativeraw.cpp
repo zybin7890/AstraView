@@ -111,7 +111,13 @@ bool fits ( QSize s, int bytes )
 }
 
 constexpr bool legacy = LIBRAW_MAJOR_VERSION == 0 && LIBRAW_MINOR_VERSION < 22;
-using Handle          = std::unique_ptr<libraw_data_t, decltype ( &libraw_close )>;
+// LibRaw widened the file offset from int to INT64 in 0.22. Let the
+// installed header select the exact callback signature for this ABI.
+constexpr data_callback markDamaged = [] ( void* flag, const char*, auto )
+{
+    *static_cast<bool*> ( flag ) = true;
+};
+using Handle = std::unique_ptr<libraw_data_t, decltype ( &libraw_close )>;
 Handle openRaw ( const QByteArray& file, qint64 available, bool* unsupported = nullptr, bool enhanced = false )
 {
     const auto& a = api ();
@@ -292,14 +298,7 @@ try
             return false;
         raw->rawparams.options &= ~LIBRAW_RAWOPTIONS_CONVERTFLOAT_TO_INT;
         bool damaged = false;
-        a.set_dataerror_handler (
-            raw.get (),
-            [] ( void* flag, const char*, INT64 )
-            {
-                *static_cast<bool*> ( flag ) = true;
-            },
-            &damaged
-        );
+        a.set_dataerror_handler ( raw.get (), markDamaged, &damaged );
         if ( a.unpack ( raw.get () ) || damaged )
             return false;
         const auto& data = raw->rawdata;
@@ -358,14 +357,7 @@ try
     // Some unpackers report truncated input via the callback rather than
     // the return code. Do not present zero-filled strips as camera pixels.
     bool damaged = false;
-    a.set_dataerror_handler (
-        raw.get (),
-        [] ( void* flag, const char*, INT64 )
-        {
-            *static_cast<bool*> ( flag ) = true;
-        },
-        &damaged
-    );
+    a.set_dataerror_handler ( raw.get (), markDamaged, &damaged );
     if ( a.unpack ( raw.get () ) || damaged || a.dcraw_process ( raw.get () ) || damaged )
         return false;
     int                                                                       error = 0;
