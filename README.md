@@ -2,7 +2,7 @@
 
 按一下 `F` 打开整个文件夹，也可以直接拖入一张照片或一整本漫画。鼠标移到窗口上下边缘，菜单和播放控制就会出现。
 
-[下载安装包](https://github.com/zybin7890/AstraView/releases/latest) · [操作手册和格式支持](view/README.md) · [从源码构建](BUILDING.md)
+[下载安装包](https://github.com/zybin7890/AstraView/releases) · [操作手册和格式支持](view/README.md) · [从源码构建](BUILDING.md)
 
 <p><img src="docs/photo.png" width="49%" alt="显示照片与顶部工具栏"> <img src="docs/controls.png" width="49%" alt="鼠标移到底部后显示浏览控件"></p>
 
@@ -62,12 +62,14 @@ Windows 和 Debian 均可打开 JPEG XR（JXR、WDP、HDP）、DDS 和 BPG。DDS
 
 ## 安装
 
+1.13.3 预览版提供 Windows 便携 ZIP 和 Debian 安装包。对话框的默认按钮使用蓝色高亮。Windows 11 下，窗口重建后会恢复深色标题栏和边框。
+
 Windows 11 x64 可选当前用户安装包或便携 ZIP。便携版请完整解压到可写目录，再打开 `AstraView.exe`。程序旁的空文件 `portable.flag` 启用便携模式，设置、历史和手动设置壁纸时生成的副本保存在同级 `Data` 文件夹，与安装版分开。发行包未做代码签名，可按同一版本的 `SHA256SUMS.txt` 核对文件。
 
 Debian 13 amd64 下载 DEB 后，在下载目录运行以下命令。
 
 ```sh
-sudo apt install ./astraview_1.13.2_amd64.deb
+sudo apt install ./astraview_1.13.3_amd64.deb
 ```
 
 请启用 Debian 13 安全更新源。BPG 解码使用系统的 libde265-0 1.1.3-0+deb13u1 或更新版本，JPEG XR 使用 libjxr0t64，相机 RAW 使用 libraw23t64 0.21.4-2+deb13u1 或更新版本。
