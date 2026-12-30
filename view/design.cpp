@@ -169,7 +169,8 @@ public:
     }
     bool eventFilter ( QObject* o, QEvent* e ) override
     {
-        if ( e->type () == QEvent::Show )
+        const auto t = e->type ();
+        if ( t == QEvent::Show || t == QEvent::WinIdChange )
         {
             auto w = qobject_cast<QWidget*> ( o );
             if ( w && w->isWindow ()
@@ -560,11 +561,22 @@ QWidget* divider ( bool horizontal )
 void darkTitleBar ( QWidget* w )
 {
 #ifdef Q_OS_WIN
-    BOOL enabled = TRUE;
-    auto hwnd    = reinterpret_cast<HWND> ( w->winId () );
+    if ( !w )
+        return;
+    const auto wid = w->internalWinId ();
+    if ( !wid )
+        return;
+    BOOL           enabled  = TRUE;
+    auto           hwnd     = reinterpret_cast<HWND> ( wid );
+    int            rounding = w->windowType () == Qt::Popup ? 3 : 2;
+    const COLORREF border   = 0x00413B37U; // #373b41
+    const COLORREF caption  = 0x00212121U; // #212121
+    const COLORREF text     = 0x00F5F3F1U; // #f1f3f5
     DwmSetWindowAttribute ( hwnd, 20, &enabled, sizeof ( enabled ) );
-    int rounding = w->windowType () == Qt::Popup ? 3 : 2;
     DwmSetWindowAttribute ( hwnd, 33, &rounding, sizeof ( rounding ) );
+    DwmSetWindowAttribute ( hwnd, 34, &border, sizeof ( border ) );
+    DwmSetWindowAttribute ( hwnd, 35, &caption, sizeof ( caption ) );
+    DwmSetWindowAttribute ( hwnd, 36, &text, sizeof ( text ) );
 #else
     Q_UNUSED ( w )
 #endif
@@ -838,8 +850,11 @@ void styleApp ()
     font.setPixelSize ( 14 );
     qApp->setFont ( font );
     qApp->setStyleSheet ( R"(
-        QMainWindow, QDialog { background: #212121; }
+        QMainWindow, QDialog, QMessageBox { background: #212121; color: #eef2f4; }
         QLabel { background: transparent; }
+        QMessageBox QLabel { color: #eef2f4; background: transparent; }
+        QDialog QPushButton:default, QMessageBox QPushButton:default { background:#0074cc; color:#fff; border-color:#0074cc; font-weight:600; }
+        QDialog QPushButton:default:hover, QMessageBox QPushButton:default:hover { background:#1589e2; }
         QToolTip { color:#f3f5f9; background:#30343b; border:1px solid #4b525a; padding:5px; }
         QToolButton { border:1px solid transparent; border-radius:7px; padding:0; background:transparent; }
         QToolButton:hover { background:#30353b; }
