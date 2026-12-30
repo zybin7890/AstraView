@@ -2200,6 +2200,8 @@ private slots:
         QTRY_VERIFY ( c->hasFocus () );
         QTest::mouseClick ( c, Qt::RightButton );
         QTRY_VERIFY ( w.contextMenu->isVisible () );
+        // Let Qt deliver the popup's queued activation before dismissing it.
+        QVERIFY ( QTest::qWaitForWindowExposed ( w.contextMenu ) );
         QTest::keyClick ( w.contextMenu, Qt::Key_Escape );
         QTRY_VERIFY ( !w.contextMenu->isVisible () );
         w.activateWindow ();
