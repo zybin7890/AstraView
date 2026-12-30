@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-MIT-NC-No-Rust
+// SPDX-License-Identifier: LicenseRef-AGPL-3.0-or-later-NC-NoRust-MITNC-1.0
 #ifdef ASTRA_USE_RAW
 #include "raw/nativeraw.h"
 #endif
