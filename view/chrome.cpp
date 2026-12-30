@@ -17,6 +17,9 @@
 #include <QMouseEvent>
 #include <QMovie>
 #include <QPainter>
+#include <QPainterPath>
+#include <QStyleOptionToolButton>
+#include <QVariantAnimation>
 #include <QPropertyAnimation>
 #include <QPushButton>
 #include <QScreen>
@@ -114,6 +117,130 @@ public:
         setSliderDown ( false );
     }
 };
+class FileCaption final : public QLabel
+{
+public:
+    FileCaption ()
+    {
+        setTextFormat ( Qt::PlainText );
+        setStyleSheet ( "font-size:14px;font-weight:600;" );
+    }
+    void paintEvent ( QPaintEvent* ) override
+    {
+        // The title shares its row with adaptive commands. Elide only after
+        // the layout has assigned the final width, including on first show.
+        QPainter p ( this );
+        p.setPen ( colors ().text );
+        p.drawText ( rect (), Qt::AlignLeft | Qt::AlignVCenter,
+                     fontMetrics ().elidedText ( text (), Qt::ElideMiddle, width () ) );
+    }
+};
+
+class BarButton final : public QToolButton
+{
+    QVariantAnimation blend;
+    qreal amount = 0;
+
+    void hover ( qreal target )
+    {
+        blend.stop ();
+        if ( !isVisible () || !QApplication::isEffectEnabled ( Qt::UI_General )
+             || window ()->property ( "reduceMotion" ).toBool () )
+        {
+            amount = target;
+            update ();
+            return;
+        }
+        blend.setStartValue ( amount );
+        blend.setEndValue ( target );
+        blend.setDuration ( target > amount ? 135 : 95 );
+        blend.start ();
+    }
+
+public:
+    BarButton ()
+    {
+        setCursor ( Qt::PointingHandCursor );
+        setFocusPolicy ( Qt::NoFocus );
+        blend.setEasingCurve ( QEasingCurve::OutCubic );
+        connect ( &blend, &QVariantAnimation::valueChanged, this, [ this ] ( const QVariant& value )
+        {
+            amount = value.toReal ();
+            update ();
+        } );
+    }
+    void enterEvent ( QEnterEvent* event ) override
+    {
+        QToolButton::enterEvent ( event );
+        hover ( 1. );
+    }
+    void leaveEvent ( QEvent* event ) override
+    {
+        QToolButton::leaveEvent ( event );
+        hover ( 0. );
+    }
+    void paintEvent ( QPaintEvent* ) override
+    {
+        QPainter p ( this );
+        QStyleOptionToolButton opt;
+        initStyleOption ( &opt );
+        const auto& c = colors ();
+        QColor fill = isDown () ? c.pressed : isChecked () ? c.selection : c.hover;
+        if ( !isDown () && !isChecked () )
+            fill.setAlphaF ( isEnabled () ? amount : 0. );
+        p.setRenderHint ( QPainter::Antialiasing );
+        p.setPen ( hasFocus () ? QPen ( c.accent, 1.5 ) : QPen ( Qt::NoPen ) );
+        p.setBrush ( fill );
+        p.drawRoundedRect ( QRectF ( rect () ).adjusted ( 1, 1, -1, -1 ), 8, 8 );
+        opt.state &= ~(QStyle::State_Sunken | QStyle::State_MouseOver);
+        opt.features &= ~QStyleOptionToolButton::HasMenu;
+        style ()->drawControl ( QStyle::CE_ToolButtonLabel, &opt, &p, this );
+    }
+};
+
+// The view stays useful when no file is open, including on short windows.
+class EmptyArt final : public QWidget
+{
+public:
+    void paintEvent ( QPaintEvent* ) override
+    {
+        QPainter p ( this );
+        const auto& c = colors ();
+        p.setRenderHint ( QPainter::Antialiasing );
+        p.translate ( width () / 2., height () / 2. );
+        const QRectF photo ( -39, -29, 78, 58 );
+        p.save ();
+        p.translate ( -5, -4 );
+        p.rotate ( -12 );
+        p.setPen ( QPen ( c.outline, 1.25 ) );
+        p.setBrush ( c.panel );
+        p.drawRoundedRect ( photo, 10, 10 );
+        p.restore ();
+        p.translate ( 4, 4 );
+        p.rotate ( 6 );
+        p.setPen ( QPen ( c.accent, 1.7 ) );
+        p.setBrush ( c.selection );
+        p.drawRoundedRect ( photo, 10, 10 );
+        p.setBrush ( c.accent );
+        p.setPen ( Qt::NoPen );
+        p.drawEllipse ( QPointF ( -17, -11 ), 5.5, 5.5 );
+        QPainterPath hills;
+        hills.moveTo ( -30, 14 );
+        hills.lineTo ( -16, 1 );
+        hills.quadTo ( -13, -2, -10, 1 );
+        hills.lineTo ( -5, 6 );
+        hills.lineTo ( 10, -9 );
+        hills.quadTo ( 13, -12, 16, -9 );
+        hills.lineTo ( 30, 5 );
+        hills.lineTo ( 30, 16 );
+        hills.quadTo ( 30, 20, 26, 20 );
+        hills.lineTo ( -26, 20 );
+        hills.quadTo ( -30, 20, -30, 16 );
+        hills.closeSubpath ();
+        p.fillPath ( hills, c.accent );
+    }
+};
+
 class CaptionGlyph final : public QToolButton
 {
     int type;
@@ -125,7 +252,7 @@ public:
         setObjectName ( name );
         setToolTip ( tip );
         setAccessibleName ( tip );
-        setFixedSize ( 45, 28 );
+        setFixedSize ( 37, 42 );
         setFocusPolicy ( Qt::NoFocus );
         setCursor ( Qt::ArrowCursor );
         setAttribute ( Qt::WA_Hover );
@@ -138,13 +265,13 @@ public:
             p.setRenderHint ( QPainter::Antialiasing );
             p.setPen ( Qt::NoPen );
             p.setBrush (
-                type == 3 ? QColor ( isDown () ? "#a21f15" : "#c42b1c" ) : QColor ( isDown () ? "#525252" : "#606060" )
+                type == 3 ? QColor ( isDown () ? "#a21f15" : "#c42b1c" ) : ( isDown () ? colors ().pressed : colors ().hover )
             );
             p.drawRoundedRect ( rect ().adjusted ( 1, 2, -1, -2 ), 4, 4 );
             p.setRenderHint ( QPainter::Antialiasing, false );
         }
-        p.translate ( 22, 14 );
-        p.setPen ( QPen ( QColor ( "#fafafa" ), 1 ) );
+        p.translate ( width () / 2, height () / 2 );
+        p.setPen ( QPen ( type == 3 && underMouse () ? QColor ( Qt::white ) : colors ().text, 1 ) );
         if ( type == 0 )
         {
             p.drawLine ( -6, 6, 6, -6 );
@@ -189,7 +316,7 @@ void fade ( QWidget* widget, bool shown, bool animate )
     if ( !animation )
     {
         animation = new QPropertyAnimation ( fx, "opacity", fx );
-        animation->setDuration ( 115 );
+        animation->setEasingCurve ( QEasingCurve::OutCubic );
         QObject::connect (
             animation,
             &QPropertyAnimation::finished,
@@ -202,7 +329,7 @@ void fade ( QWidget* widget, bool shown, bool animate )
         );
     }
     animation->stop ();
-    if ( !animate || !widget->window ()->isVisible () )
+    if ( !animate || !widget->window ()->isVisible () || !QApplication::isEffectEnabled ( Qt::UI_General ) )
     {
         fx->setOpacity ( shown ? 1. : 0. );
         widget->setVisible ( shown );
@@ -210,6 +337,7 @@ void fade ( QWidget* widget, bool shown, bool animate )
     }
     if ( shown )
         widget->show ();
+    animation->setDuration ( shown ? 145 : 110 );
     animation->setStartValue ( fx->opacity () );
     animation->setEndValue ( shown ? 1. : 0. );
     animation->start ();
@@ -217,29 +345,69 @@ void fade ( QWidget* widget, bool shown, bool animate )
 } // namespace
 void Window::prepareChrome ()
 {
+    startPanel = new QWidget ( sheet );
+    startPanel->setObjectName ( "startPanel" );
+    auto intro = new QVBoxLayout ( startPanel );
+    intro->setContentsMargins ( 0, 0, 0, 0 );
+    intro->setSpacing ( 6 );
+    intro->setAlignment ( Qt::AlignCenter );
+    auto art = new EmptyArt;
+    art->setFixedSize ( 114, 94 );
+    art->setObjectName ( "emptyArt" );
+    intro->addWidget ( art, 0, Qt::AlignHCenter );
+    auto heading = label ( "将图片拖到这里", "font-size:21px;font-weight:600;" );
+    heading->setObjectName ( "emptyHeading" );
+    intro->addWidget ( heading, 0, Qt::AlignHCenter );
+    intro->addWidget ( label ( "也支持文件夹和压缩包", "font-size:14px;color:palette(shadow);" ),
+                      0, Qt::AlignHCenter );
+    auto openRow = new QHBoxLayout;
+    openRow->setContentsMargins ( 0, 13, 0, 0 );
+    openRow->setSpacing ( 10 );
+    auto startButton = [ & ] ( QString id, QString text, Glyph glyph, bool primary )
+    {
+        auto b = new QPushButton ( icon ( glyph, primary ? QColor ( Qt::white ) : QColor{} ), text );
+        b->setObjectName ( "start_" + id );
+        b->setProperty ( "primary", primary );
+        b->setMinimumSize ( 124, 39 );
+        b->setIconSize ( QSize ( 18, 18 ) );
+        b->setCursor ( Qt::PointingHandCursor );
+        auto action = actions[ id ];
+        shortcutHint ( b, action, text );
+        connect ( b, &QPushButton::clicked, action, &QAction::trigger );
+        openRow->addWidget ( b );
+    };
+    startButton ( "open", "打开图片", Glyph::View, true );
+    startButton ( "folder", "打开文件夹", Glyph::Folder, false );
+    intro->addLayout ( openRow );
+
     top = new QWidget ( sheet );
     top->setObjectName ( "titleMenu" );
-    top->setFixedHeight ( 56 );
+    top->setFixedHeight ( 46 );
     auto header = new QVBoxLayout ( top );
     header->setContentsMargins ( 0, 0, 0, 0 );
     header->setSpacing ( 0 );
     caption = new QWidget;
     caption->setObjectName ( "caption" );
-    caption->setFixedHeight ( 28 );
-    caption->setStyleSheet ( "#caption{background:#444444;color:#f7f7f7;}" );
+    caption->setFixedHeight ( top->height () );
+    caption->setStyleSheet ( "#caption{background:palette(base);border-bottom:1px solid palette(mid);}" );
     auto line = new QHBoxLayout ( caption );
-    line->setContentsMargins ( 7, 0, 4, 0 );
+    line->setContentsMargins ( 11, 0, 3, 0 );
     line->setSpacing ( 0 );
     auto mark = label ( "" );
     mark->setFixedSize ( 22, 24 );
     mark->setPixmap ( qApp->windowIcon ().pixmap ( QSize ( 20, 20 ), devicePixelRatioF () ) );
     mark->setAttribute ( Qt::WA_TransparentForMouseEvents );
     line->addWidget ( mark );
-    line->addSpacing ( 5 );
-    fileTitle = label ( "AstraView", "font-size:14px;color:#fff;background:transparent;" );
+    line->addSpacing ( 6 );
+    fileTitle = new FileCaption;
     fileTitle->setAttribute ( Qt::WA_TransparentForMouseEvents );
     fileTitle->setSizePolicy ( QSizePolicy::Ignored, QSizePolicy::Preferred );
+    fileTitle->setMinimumWidth ( 48 );
     line->addWidget ( fileTitle, 1 );
+    sizeText = label ( "", "font-size:12px;color:palette(shadow);padding:0 12px 0 6px;" );
+    sizeText->setObjectName ( "imageDimensions" );
+    sizeText->setAttribute ( Qt::WA_TransparentForMouseEvents );
+    line->addWidget ( sizeText );
     full = new CaptionGlyph ( 0, "fullscreen", "全屏" );
     shortcutHint ( full, actions[ "window" ], "全屏" );
     auto mini      = new CaptionGlyph ( 1, "minimize", "最小化" );
@@ -267,33 +435,26 @@ void Window::prepareChrome ()
     header->addWidget ( caption );
     commands = new QWidget;
     commands->setObjectName ( "commands" );
-    commands->setFixedHeight ( 28 );
+    commands->setFixedHeight ( 38 );
+    commands->setSizePolicy ( QSizePolicy::Fixed, QSizePolicy::Fixed );
     commands->setStyleSheet ( R"(
-        QWidget#commands { background:#2b2b2b; }
-        QToolButton { border:none; border-radius:5px; color:#efefef; background:transparent; font-size:12px; }
-        QToolButton#exifButton {padding-left:4px;}
-        QToolButton#hdrButton {padding-left:2px;}
-        QToolButton#pictureButton {padding-left:8px;}
-        QToolButton:hover {background:#404040;}
-        QToolButton:pressed {background:#4a4a4a;}
-        QToolButton:focus {border:1px solid #78bafa;}
-        QToolButton:checked {background:#484848;}
-        QToolButton::menu-indicator { width:0; image:none; }
+        QToolButton { font-size:13px; color:palette(text); border:0; }
     )" );
     auto buttons = new QHBoxLayout ( commands );
-    buttons->setContentsMargins ( 0, 0, 4, 0 );
+    buttons->setContentsMargins ( 4, 0, 6, 0 );
     buttons->setSpacing ( 0 );
     auto barButton = [ & ] ( QString id, QString text, int w, QMenu* menu = nullptr )
     {
-        auto b = new QToolButton;
+        auto b = new BarButton;
         b->setObjectName ( id );
-        b->setFixedSize ( w, 24 );
+        b->setFixedSize ( w, 34 );
         b->setText ( text );
         b->setAccessibleName ( text );
         b->setCursor ( Qt::PointingHandCursor );
         b->setFocusPolicy ( Qt::NoFocus );
         if ( menu )
         {
+            menu->setProperty ( "trigger", id );
             b->setMenu ( menu );
             b->setPopupMode ( QToolButton::InstantPopup );
         }
@@ -301,13 +462,12 @@ void Window::prepareChrome ()
         return b;
     };
     shortcutHint ( barButton ( "fileButton", "文件", 46, fileMenu ), actions[ "filePopup" ], "文件" );
-    auto exifButton = barButton ( "exifButton", "EXIF", 54 );
+    auto exifButton = barButton ( "exifButton", "EXIF", 60 );
     exifButton->setToolButtonStyle ( Qt::ToolButtonTextBesideIcon );
     exifButton->setIcon ( icon ( Glyph::Info ) );
     exifButton->setIconSize ( QSize ( 15, 15 ) );
     shortcutHint ( exifButton, actions[ "exif" ], "显示或隐藏图片 / EXIF 信息" );
     connect ( exifButton, &QToolButton::clicked, this, &Window::toggleInfo );
-    buttons->addStretch ();
     shortcutHint ( barButton ( "bookmarkButton", "书签", 48, bookmarkMenu ), actions[ "bookmarkPopup" ], "书签" );
     shortcutHint ( barButton ( "groupButton", "分组", 44, groupMenu ), actions[ "groupPopup" ], "分组" );
     shortcutHint ( barButton ( "zoomButton", "缩放", 46, zoomMenu ), actions[ "zoomPopup" ], "缩放" );
@@ -322,7 +482,7 @@ void Window::prepareChrome ()
     imageButton->setIconSize ( QSize ( 28, 18 ) );
     imageButton->setToolButtonStyle ( Qt::ToolButtonTextBesideIcon );
     shortcutHint ( imageButton, actions[ "imagePopup" ], "图像" );
-    shortcutHint ( barButton ( "slideButton", "幻灯片放映", 82, slideMenu ), actions[ "slidePopup" ], "幻灯片放映" );
+    shortcutHint ( barButton ( "slideButton", "幻灯片", 61, slideMenu ), actions[ "slidePopup" ], "幻灯片放映" );
     shortcutHint ( barButton ( "copyButton", "复制到", 61, copyMenu ), actions[ "libraryPopup" ], "复制到" );
     pinTop = barButton ( "pinTopButton", "", 31 );
     shortcutHint ( pinTop, actions[ "pinTop" ], "锁定菜单栏" );
@@ -330,39 +490,96 @@ void Window::prepareChrome ()
     pinTop->setIconSize ( QSize ( 14, 14 ) );
     pinTop->setCheckable ( true );
     connect ( pinTop, &QToolButton::clicked, actions[ "pinTop" ], &QAction::trigger );
-    header->addWidget ( commands );
+    auto moreMenu = new QMenu ( this );
+    moreMenu->setObjectName ( "moreMenu" );
+    auto more = barButton ( "moreButton", "", 34, moreMenu );
+    more->setAccessibleName ( "更多操作" );
+    more->setToolTip ( "更多操作" );
+    more->setIcon ( icon ( Glyph::Dots ) );
+    more->setIconSize ( QSize ( 20, 20 ) );
+    connect ( moreMenu, &QMenu::aboutToShow, this, [ this, moreMenu ]
+    {
+        moreMenu->clear ();
+        refreshActions ();
+        auto hidden = [ this ] ( const char* name )
+        {
+            return commands->findChild<QToolButton*> ( name )->isHidden ();
+        };
+        if ( hidden ( "exifButton" ) )
+            moreMenu->addAction ( actions[ "exif" ] );
+        if ( hidden ( "pictureButton" ) )
+            moreMenu->addAction ( actions[ "imagePopup" ] );
+        if ( hidden ( "hdrButton" ) )
+            moreMenu->addAction ( actions[ "hdr" ] );
+        for ( auto menu : { zoomMenu, bookmarkMenu, groupMenu, slideMenu, copyMenu } )
+        {
+            if ( auto button = commands->findChild<QToolButton*> ( menu->property ( "trigger" ).toString () );
+                 button && button->isHidden () )
+            {
+                // Context menu preferences apply only to the context menu.
+                menu->menuAction ()->setVisible ( true );
+                moreMenu->addMenu ( menu );
+            }
+        }
+        moreMenu->addSeparator ();
+        moreMenu->addAction ( actions[ "convert" ] );
+        moreMenu->addAction ( actions[ "adjust" ] );
+        moreMenu->addAction ( actions[ "strip" ] );
+        if ( pinTop->isHidden () )
+            moreMenu->addAction ( actions[ "pinTop" ] );
+        moreMenu->addMenu ( helpMenu );
+    } );
+    auto settingsButton = barButton ( "preferencesButton", "", 34 );
+    shortcutHint ( settingsButton, actions[ "settings" ], "设置" );
+    settingsButton->setIcon ( icon ( Glyph::Settings ) );
+    settingsButton->setIconSize ( QSize ( 19, 19 ) );
+    connect ( settingsButton, &QToolButton::clicked, actions[ "settings" ], &QAction::trigger );
+    line->insertWidget ( line->indexOf ( full ), commands );
+    line->insertWidget ( line->indexOf ( full ), divider () );
     auto closeHint = [ this ]
     {
         chromeTimer.start ( 480 );
         canvas->setFocus ();
     };
-    for ( auto m : { fileMenu, slideMenu, copyMenu, pictureMenu, zoomMenu, groupMenu, bookmarkMenu, contextMenu } )
+    for ( auto m : { fileMenu, slideMenu, copyMenu, pictureMenu, zoomMenu, groupMenu, bookmarkMenu, contextMenu, moreMenu } )
         connect ( m, &QMenu::aboutToHide, &chromeTimer, closeHint );
 
     bottom = new QWidget ( sheet );
     bottom->setObjectName ( "bottomControls" );
-    bottom->setFixedHeight ( 45 );
+    bottom->setFixedHeight ( 52 );
     bottom->setStyleSheet ( R"(
-        QWidget#bottomControls {background:#343434;}
-        QSlider {background:transparent;border:none;}
-        QToolButton,QPushButton {border:0;border-radius:6px; background:transparent; color:#f1f1f1; font-size:13px; padding:0;}
-        QToolButton:hover,QPushButton:hover {background:#515151;}
-        QToolButton:pressed,QPushButton:pressed {background:#464646;}
-        QToolButton:checked {background:#434e59;}
-        QToolButton:focus,QPushButton:focus {border:1px solid #78bafa;}
-        QSlider::handle:horizontal { background:#f5f5f5; width:12px; height:12px; margin:-5px 0; border-radius:6px; }
-        QSlider::groove:horizontal {background:#676767;height:3px;}
-        QSlider::sub-page:horizontal {background:#78bafa;height:3px;}
+        QWidget#bottomControls { background:palette(base); border:1px solid palette(mid); border-radius:14px; }
+        QSlider { background:transparent; border:none; }
+        QToolButton, QPushButton { border:1px solid transparent; border-radius:8px; background:transparent;
+            color:palette(text); font-size:13px; padding:0; }
+        QPushButton:hover { background:palette(midlight); }
+        QPushButton:pressed { background:palette(dark); }
+        QPushButton:focus { border-color:palette(link); }
+        QSlider::handle:horizontal { background:palette(link); width:12px; border:0; margin:-5px 0; border-radius:6px; }
+        QSlider::groove:horizontal {background:palette(mid);height:3px;}
+        QSlider::sub-page:horizontal {background:palette(link);height:3px;}
     )" );
     auto controls = new QHBoxLayout ( bottom );
-    controls->setContentsMargins ( 7, 2, 7, 2 );
-    controls->setSpacing ( 3 );
+    controls->setContentsMargins ( 9, 5, 9, 5 );
+    controls->setSpacing ( 2 );
+    auto controlButton = [] ( Glyph glyph, const QString& name )
+    {
+        auto b = new BarButton;
+        b->setIcon ( icon ( glyph ) );
+        b->setIconSize ( QSize ( 20, 20 ) );
+        b->setFixedSize ( 35, 36 );
+        b->setObjectName ( name );
+        return b;
+    };
     auto cmd = [ & ] ( Glyph glyph, QString name, QString tip, const QString& action )
     {
-        auto b = tool ( glyph, name, tip, 31 );
+        auto b = controlButton ( glyph, name );
         b->setFocusPolicy ( Qt::NoFocus );
         shortcutHint ( b, actions[ action ], tip );
-        connect ( b, &QToolButton::clicked, actions[ action ], &QAction::trigger );
+        auto command = actions[ action ];
+        b->setEnabled ( command->isEnabled () );
+        connect ( command, &QAction::enabledChanged, b, &QToolButton::setEnabled );
+        connect ( b, &QToolButton::clicked, command, &QAction::trigger );
         controls->addWidget ( b );
         return b;
     };
@@ -425,9 +642,11 @@ void Window::prepareChrome ()
                 navigate ( n );
         }
     );
-    controls->addSpacing ( 5 );
-    turnLeft  = tool ( Glyph::Back, "previousButton", "上一张，右键向前 10 张", 33 );
-    turnRight = tool ( Glyph::Forward, "nextButton", "下一张，右键向后 10 张", 33 );
+    auto pagesEnd = divider ();
+    pagesEnd->setObjectName ( "pagesEnd" );
+    controls->addWidget ( pagesEnd );
+    turnLeft  = controlButton ( Glyph::Back, "previousButton" );
+    turnRight = controlButton ( Glyph::Forward, "nextButton" );
     for ( auto b : { turnLeft, turnRight } )
     {
         int        delta   = b == turnLeft ? -1 : 1;
@@ -465,7 +684,7 @@ void Window::prepareChrome ()
             }
         );
     }
-    controls->addSpacing ( 5 );
+    controls->addWidget ( divider () );
     cmd ( Glyph::Minus, "zoomOutButton", "缩小", "zoomOut" );
     zoomControl = new QPushButton;
     zoomControl->setObjectName ( "zoomPercent" );
@@ -478,6 +697,7 @@ void Window::prepareChrome ()
     cmd ( Glyph::Fit, "fitButton", "适合窗口", "mode0" );
     cmd ( Glyph::RotateL, "rotateLeftButton", "逆时针旋转", "rotateL" );
     cmd ( Glyph::Rotate, "rotateRightButton", "顺时针旋转", "rotateR" );
+    cmd ( Glyph::Crop, "cropButton", "裁剪", "crop" );
     cmd ( Glyph::Info, "infoButton", "图片 / EXIF 信息", "exif" );
     shortcutHint ( exif->findChild<QToolButton*> ( "exifClose" ), actions[ "exif" ], "关闭" );
     shortcutHint ( exif->findChild<QToolButton*> ( "exifCopy" ), actions[ "copyInfo" ], "复制图片 / EXIF 信息" );
@@ -485,13 +705,13 @@ void Window::prepareChrome ()
     pinBottom = cmd ( Glyph::Pin, "lockControls", "锁定控制栏", "pinBottom" );
     pinBottom->setIconSize ( QSize ( 15, 15 ) );
     pinBottom->setCheckable ( true );
-    tinyTitle = label ( "", "background:rgba(20,20,20,168);color:white;font-size:13px;padding:4px 8px;" );
+    tinyTitle = label ( "", "background:rgba(20,23,28,207);color:white;font-size:13px;padding:5px 10px;border-radius:7px;" );
     tinyTitle->setParent ( sheet );
     tinyTitle->hide ();
     tinyTitle->setAttribute ( Qt::WA_TransparentForMouseEvents );
     animBar = new QWidget ( sheet );
     animBar->setObjectName ( "animationControls" );
-    animBar->setStyleSheet ( "QWidget#animationControls{background:rgba(28,28,28,212);border-radius:8px;}" );
+    animBar->setStyleSheet ( "QWidget#animationControls{background:palette(base);border:1px solid palette(mid);border-radius:10px;}" );
     auto frames = new QHBoxLayout ( animBar );
     frames->setContentsMargins ( 5, 3, 9, 3 );
     frames->setSpacing ( 3 );
@@ -511,7 +731,7 @@ void Window::prepareChrome ()
     frameSlider->setAccessibleName ( "动画帧" );
     connect ( frameSlider, &QSlider::valueChanged, this, &Window::seekFrame );
     frames->addWidget ( frameSlider, 1 );
-    frameText = label ( "1 / 1", "font-size:12px;color:#eeeeee" );
+    frameText = label ( "1 / 1", "font-size:12px;color:palette(shadow)" );
     frameText->setMinimumWidth ( 53 );
     frameText->setAlignment ( Qt::AlignCenter );
     frames->addWidget ( frameText );
@@ -541,7 +761,11 @@ void Window::updateTitle ()
             : QString ( "%1%2 [%3/%4]" ).arg ( prefix, fileLabel () ).arg ( current + 1 ).arg ( entries.size () );
     setWindowTitle ( title );
     const auto text = current < 0 ? title : title + " - AstraView";
-    fileTitle->setText ( fileTitle->fontMetrics ().elidedText ( text, Qt::ElideMiddle, qMax ( 100, width () - 228 ) ) );
+    const auto titleName = current < 0 ? QString ( "AstraView" ) : fileLabel ();
+    fileTitle->setText ( titleName );
+    sizeText->setVisible ( loaded () && width () >= 760 );
+    if ( loaded () )
+        sizeText->setText ( QString ( "%1 × %2" ).arg ( photo.image.width () ).arg ( photo.image.height () ) );
     fileTitle->setToolTip ( current >= 0 ? entries[ current ].location () : text );
     tinyTitle->setText ( tinyTitle->fontMetrics ().elidedText ( text, Qt::ElideMiddle, width () - 32 ) );
     tinyTitle->adjustSize ();
@@ -567,6 +791,7 @@ void Window::refreshBars ()
         auto active = actions.value ( "mode" + QString::number ( int ( prefs.mode ) ) );
         imageButton->setAccessibleDescription ( active ? active->text () : QString () );
     }
+    setProperty ( "reduceMotion", !prefs.canvas.animation );
     pinTop->setChecked ( prefs.lockTop );
     pinBottom->setChecked ( prefs.lockBottom );
     turnLeft->setEnabled ( entries.size () > 1 );
@@ -579,7 +804,6 @@ void Window::refreshBars ()
     const auto target = indexControl->fontMetrics ().horizontalAdvance ( count + " / " + count ) + 12;
     indexControl->setFixedWidth ( qBound ( 71, target, width () >= 640 ? 120 : 82 ) );
     zoomControl->setEnabled ( loaded () );
-    commands->findChild<QToolButton*> ( "exifButton" )->setVisible ( current >= 0 && width () >= 560 );
     const QString maximizeLabel = isMaximized () || isFullScreen () ? "还原" : "最大化";
     maximizeButton->setToolTip ( withShortcut ( maximizeLabel, actions[ "maximize" ] ) );
     maximizeButton->setAccessibleName ( maximizeButton->toolTip () );
@@ -619,47 +843,73 @@ void Window::rearrange ()
     strip->setVisible ( stripH > 0 );
     if ( stripH )
         strip->setGeometry ( 0, h - stripH, w - aside, stripH );
-    panel->setGeometry ( w - panel->width (), topInset, panel->width (), h - bottomInset - topInset );
-    top->setGeometry ( 0, 0, w, 56 );
-    bottom->setGeometry ( 0, h - bottom->height () - stripH, w, bottom->height () );
-    commands->findChild<QToolButton*> ( "exifButton" )->setVisible ( hasFile && w >= 560 );
+    const int panelTop = topVisible ? top->height () : topInset;
+    const int usable = w - aside;
+    // Keep the inspector's header and close control reachable while either
+    // floating bar is visible. Narrow windows use the full-width bottom bar.
+    const int railWidth = usable >= 390 ? usable : w;
+    const int panelBottom = !panel->isHidden () && railWidth == w && bottomVisible ? bottom->height () + 12 : bottomInset;
+    panel->setGeometry ( w - panel->width (), panelTop, panel->width (), h - panelBottom - panelTop );
+    if ( !hasFile )
+    {
+        const int room = h - top->height () - bottom->height ();
+        startPanel->findChild<QWidget*> ( "emptyArt" )->setVisible ( room >= 215 );
+        startPanel->findChild<QLabel*> ( "emptyHeading" )->setVisible ( room >= 115 );
+        const int height = startPanel->sizeHint ().height ();
+        startPanel->setGeometry ( 0, qMax ( top->height (), ( h - height ) / 2 - h / 30 ), w, height );
+    }
+    startPanel->setVisible ( !hasFile && !busy );
+    top->setGeometry ( 0, 0, w, top->height () );
+    const int gap = bottomInset ? 0 : 12;
+    const int rail = qMin ( entries.size () > 1 ? 710 : 622, railWidth - 20 );
+    bottom->setGeometry ( ( railWidth - rail ) / 2, h - bottom->height () - stripH - gap, rail, bottom->height () );
+    commands->findChild<QToolButton*> ( "exifButton" )->setVisible ( hasFile && w >= 565 );
     for (
         const auto& pair :
-        QList<QPair<const char*, int>>{ { "groupButton", 497 }, { "bookmarkButton", 450 }, { "hdrButton", 395 } }
+        QList<QPair<const char*, int>>{
+            { "groupButton", 970 }, { "bookmarkButton", 905 }, { "hdrButton", 1045 },
+            { "slideButton", 1120 }, { "copyButton", 1200 }, { "zoomButton", 635 },
+            { "pictureButton", 495 }
+        }
     )
     {
         auto widget = commands->findChild<QToolButton*> ( pair.first );
         if ( widget )
-            widget->setVisible ( w >= pair.second );
+            widget->setVisible ( hasFile && w >= pair.second );
     }
+    pinTop->setVisible ( w >= 495 );
+    commands->layout ()->activate ();
+    caption->layout ()->activate ();
     for (
         const auto& pair : QList<QPair<const char*, int>>{
-            { "rotateLeftButton", 600 },
-            { "rotateRightButton", 567 },
-            { "infoButton", 545 },
-            { "fitButton", 510 },
-            { "selectButton", 475 },
-            { "openButton", 438 }
+            { "cropButton", 701 },
+            { "rotateLeftButton", 657 },
+            { "rotateRightButton", 618 },
+            { "infoButton", 580 },
+            { "fitButton", 545 },
+            { "selectButton", 505 },
+            { "openButton", 478 }
         }
     )
     {
         auto widget = bottom->findChild<QToolButton*> ( pair.first );
         if ( widget )
-            widget->setVisible ( w >= pair.second );
+            widget->setVisible ( railWidth >= pair.second );
     }
-    pageSlider->setVisible ( w >= 465 && entries.size () > 1 );
-    indexControl->setVisible ( w >= 435 );
+    pageSlider->setVisible ( railWidth >= 465 && entries.size () > 1 );
+    indexControl->setVisible ( railWidth >= 435 );
+    bottom->findChild<QWidget*> ( "pagesEnd" )->setVisible ( railWidth >= 435 );
     tinyTitle->move ( 8, 7 );
     tinyTitle->setVisible ( prefs.miniTitle && !topVisible && !topInset && hasFile );
     const bool showFrames = prefs.animationInfo && ( movie || ( loaded () && !photo.animated && photo.frames > 1 ) );
-    canvas->setOverlayInset ( ( bottomVisible && !bottomInset ? bottom->height () : 0 ) + ( showFrames ? 48 : 0 ) );
+    canvas->setOverlayInset ( ( bottomVisible && !bottomInset ? bottom->height () + gap : 0 ) + ( showFrames ? 48 : 0 ) );
     animBar->setVisible ( showFrames );
     if ( showFrames )
     {
         int barW = qMin ( 360, w - aside - 24 );
         animBar->setGeometry (
             qMax ( 4, ( w - aside - barW ) / 2 ),
-            h - qMax ( bottomInset, bottomVisible ? bottom->height () : 0 ) - stripH - 48,
+            h - qMax ( bottomInset, bottomVisible ? bottom->height () + gap : 0 ) - stripH - 48,
             barW,
             36
         );
@@ -667,7 +917,7 @@ void Window::rearrange ()
     }
     if ( !exif->isHidden () )
     {
-        exif->move ( 12, 67 );
+        exif->move ( 14, top->height () + 12 );
         exif->raise ();
     }
     if ( !panel->isHidden () )
@@ -688,7 +938,7 @@ void Window::rearrange ()
 }
 void Window::popBar ( bool upper, bool lower )
 {
-    upper        = upper || ( prefs.lockTop && !isFullScreen () );
+    upper        = upper || ( ( prefs.lockTop || current < 0 ) && !isFullScreen () );
     lower        = lower || ( prefs.lockBottom && !isFullScreen () );
     bool changed = false;
     if ( upper != topVisible )
@@ -706,7 +956,7 @@ void Window::popBar ( bool upper, bool lower )
     if ( changed )
         rearrange ();
     const bool transient =
-        ( upper && ( !prefs.lockTop || isFullScreen () ) ) || ( lower && ( !prefs.lockBottom || isFullScreen () ) );
+        ( upper && ( current >= 0 || isFullScreen () ) && ( !prefs.lockTop || isFullScreen () ) ) || ( lower && ( !prefs.lockBottom || isFullScreen () ) );
     if ( transient )
         chromeTimer.start ( 1450 );
     else
@@ -722,7 +972,7 @@ void Window::hideTransient ()
     const auto pos    = sheet->mapFromGlobal ( QCursor::pos () );
     const bool inside = sheet->rect ().contains ( pos );
     popBar (
-        inside && pos.y () <= top->height () && topVisible,
+        ( current < 0 && !isFullScreen () ) || ( inside && pos.y () <= top->height () && topVisible ),
         inside && bottom->geometry ().contains ( pos ) && bottomVisible
     );
 }
@@ -731,13 +981,13 @@ void Window::motion ( const QPoint& pos )
     if ( !sheet->rect ().contains ( pos ) || pageSlider->isSliderDown () )
         return;
     auto y    = pos.y ();
-    int  edge = topVisible ? 58 : 38;
+    int  edge = topVisible ? top->height () + 2 : 36;
     if ( y < edge )
         popBar ( true, false );
-    else if ( y >= bottom->y () + ( bottomVisible ? -4 : 10 ) && y < bottom->y () + bottom->height () )
+    else if ( current >= 0 && y >= bottom->y () + ( bottomVisible ? -4 : 10 ) && y < ( strip->isVisible () ? strip->y () : sheet->height () ) )
         popBar ( false, true );
     else if (
-        ( topVisible && ( !prefs.lockTop || isFullScreen () ) )
+        ( topVisible && current >= 0 && ( !prefs.lockTop || isFullScreen () ) )
         || ( bottomVisible && ( !prefs.lockBottom || isFullScreen () ) )
     )
         chromeTimer.start ( 480 );

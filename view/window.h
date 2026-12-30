@@ -51,7 +51,7 @@ struct Preferences
     bool        animationInfo = true, hints = true, autoRotate = true, rememberWindow = true;
     int         slideSeconds = 3, lastAction = 2, lastArchive = 1;
     bool        slideRandom = false, loopSlide = true, showBorder = true;
-    int         group = 0, artGroup = 0, uiFont = 14;
+    int         group = 0, artGroup = 0, uiFont = 14, theme = 0;
     QStringList photoFolders;
 };
 
@@ -131,6 +131,8 @@ private:
     InfoOverlay* exif  = nullptr;
     QWidget *    sheet = nullptr, *top = nullptr, *bottom = nullptr, *caption = nullptr, *commands = nullptr,
             *animBar       = nullptr;
+    QWidget*     startPanel = nullptr;
+    QLabel*      sizeText = nullptr;
     QLabel *     fileTitle = nullptr, *tinyTitle = nullptr, *ratioText = nullptr, *frameText = nullptr;
     QPushButton *zoomControl = nullptr, *indexControl = nullptr;
     QSlider *    pageSlider = nullptr, *frameSlider = nullptr;

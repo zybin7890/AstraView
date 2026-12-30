@@ -101,7 +101,7 @@ QToolButton* optionButton ( Glyph glyph, const QString& name, const QString& tip
 void menuHeading ( QMenu* menu, const QString& title )
 {
     auto heading = new QWidgetAction ( menu );
-    heading->setDefaultWidget ( label ( title, "color:#a8c8e0;font-size:12px;font-weight:600;padding:5px 10px;" ) );
+    heading->setDefaultWidget ( label ( title, "color:palette(link);font-size:12px;font-weight:600;padding:5px 10px;" ) );
     heading->setEnabled ( false );
     menu->addAction ( heading );
 }
@@ -157,7 +157,7 @@ QVBoxLayout* group ( QVBoxLayout* layout, const QString& title, QPushButton* jum
     if ( jump )
         jump->setText ( title );
     else
-        h = label ( title, "font-size:12px;color:white;font-weight:600;padding-left:6px;" );
+        h = label ( title, "font-size:13px;font-weight:600;padding-left:6px;" );
     h->setFixedHeight ( 20 );
     layout->addWidget ( h );
     auto box = new QFrame;
@@ -269,14 +269,14 @@ public:
         setAccessibleName ( "转换预览" );
         setSizePolicy ( QSizePolicy::Expanding, QSizePolicy::Expanding );
         setMinimumSize ( 200, 145 );
-        pattern.fill ( QColor ( "#393939" ) );
+        pattern.fill ( colors ().hover );
         QPainter p ( &pattern );
-        p.fillRect ( 0, 0, 6, 5, QColor ( "#313131" ) );
-        p.fillRect ( 6, 5, 6, 5, QColor ( "#313131" ) );
+        p.fillRect ( 0, 0, 6, 5, colors ().panel );
+        p.fillRect ( 6, 5, 6, 5, colors ().panel );
         description = new QFrame ( this );
         description->setObjectName ( "previewDetails" );
         description->setStyleSheet (
-            "#previewDetails{border:1px solid #676767; background:#2c2c2c; border-radius:12px;}"
+            "#previewDetails{border:1px solid palette(mid); background:palette(base); border-radius:12px;}"
         );
         auto l = new QVBoxLayout ( description );
         l->setContentsMargins ( 7, 8, 7, 9 );
@@ -286,16 +286,16 @@ public:
         title = label ( "预览", "font-size:12px;font-weight:600;" );
         heading->addWidget ( title );
         heading->addStretch ();
-        zoomText = label ( "", "font-size:12px;color:#c5c5c5;" );
+        zoomText = label ( "", "font-size:12px;color:palette(shadow);" );
         zoomText->setObjectName ( "previewZoom" );
         heading->addWidget ( zoomText );
         l->addLayout ( heading );
         auto body = new QVBoxLayout;
         body->setSpacing ( 2 );
         auto line = divider ( true );
-        line->setStyleSheet ( "background:#888888" );
+        line->setStyleSheet ( "background:palette(mid)" );
         body->addWidget ( line );
-        details = label ( "正在生成预览…", "font-size:12px;color:#fff;" );
+        details = label ( "正在生成预览…", "font-size:12px;" );
         details->setTextFormat ( Qt::RichText );
         details->setAlignment ( Qt::AlignTop | Qt::AlignLeft );
         details->setTextInteractionFlags ( Qt::TextSelectableByMouse );
@@ -303,7 +303,7 @@ public:
         body->addWidget ( details, 1 );
         l->addLayout ( body, 1 );
         bottom = divider ( true );
-        bottom->setStyleSheet ( "background:#888888" );
+        bottom->setStyleSheet ( "background:palette(mid)" );
         l->addWidget ( bottom );
         fitRow = new QHBoxLayout;
         fitRow->addStretch ();
@@ -339,7 +339,7 @@ public:
     void paintEvent ( QPaintEvent* ) override
     {
         QPainter p ( this );
-        p.drawTiledPixmap ( rect (), pattern );
+        p.fillRect ( rect (), colors ().canvas );
         if ( content.image.isNull () )
             return;
         p.setRenderHint ( QPainter::SmoothPixmapTransform );
@@ -348,6 +348,8 @@ public:
         p.setClipRect ( viewport );
         QRectF area ( QPointF ( 0, 0 ), output );
         area.moveCenter ( viewport.center () + offset );
+        if ( content.image.hasAlphaChannel () )
+            p.drawTiledPixmap ( area, pattern );
         p.drawImage ( area, content.image );
     }
     void resizeEvent ( QResizeEvent* ) override
@@ -364,7 +366,7 @@ public:
             description->layout ()->setSpacing ( compact ? 4 : 6 );
         }
         const int w = compact ? width () - 16 : 298;
-        description->setGeometry ( width () - w - ( compact ? 8 : 7 ), 6, w, compact ? 66 : 198 );
+        description->setGeometry ( width () - w - ( compact ? 8 : 7 ), 6, w, compact ? 66 : 171 );
         describe ();
         place ();
     }
@@ -434,36 +436,26 @@ Converter::Converter (
     resize ( QSize ( 1488, 865 ).boundedTo ( screen ()->availableGeometry ().size () - QSize ( 18, 65 ) ) );
     darkTitleBar ( this );
     setStyleSheet ( R"(
-        #converter {background:#252525;}
-        QLabel,QCheckBox,QRadioButton {font-size:12px;color:#f5f5f5;}
-        #sidebar {background:#252525;border-right:1px solid #464646;}
-        #form {background:#252525;}
-        #convertOptions {background:#2c2c2c;border-radius:10px;}
-        QTreeWidget {background:#1a1a1a; color:#eee;border:1px solid #555;border-radius:6px; font-size:12px;outline:none;}
-        QTreeWidget::item {height:20px;padding:0 3px;}
-        QTreeWidget::item:selected {background:#333;color:white;}
-        QHeaderView::section {background:#212121;border:0;border-bottom:1px solid #444;border-right:1px solid #444;color:#ccc;padding:1px 3px;font-size:12px;}
-        QLineEdit,QSpinBox,QComboBox {background:#353535;border:1px solid #3c3c3c;border-radius:6px;padding:3px 7px;min-height:18px;font-size:12px;color:white;}
-        QLineEdit:focus,QSpinBox:focus,QComboBox:focus {border-color:#278fe7;}
-        QSpinBox:disabled,QComboBox:disabled {color:#888;}
-        QCheckBox::indicator,QRadioButton::indicator {width:13px;height:13px;}
-        QCheckBox,QRadioButton{spacing:7px;}
-        QCheckBox:disabled {color:#999;}
-        QScrollArea{background:#252525;}
-        QScrollBar:vertical {width:8px;}
-        QScrollBar::handle:vertical {background:#626262;border-radius:3px;}
-        QPushButton {font-size:12px; background:#353535; border:none; border-radius:6px;padding:4px 10px; min-height:14px;}
-        QPushButton:hover {background:#444;}
-        QPushButton:focus {border:1px solid #58a9e7;}
-        QPushButton#jumpToOutput {background:transparent;text-align:left;padding:0 0 0 6px;color:white;font-weight:600;}
-        QPushButton#jumpToOutput:hover {background:#353535;}
-        QPushButton#convertStart {background:#0077d4;color:white;}
-        QPushButton#convertStart:hover {background:#1389eb;}
-        QPushButton#convertStart, QPushButton#closeConverter, QPushButton#showOutput {min-height:30px;padding:4px 11px;}
-        QToolButton {background:transparent;border:none;border-radius:5px;padding:0;}
-        QToolButton:hover, QToolButton:pressed {background:#424242;}
-        QToolButton:focus {border:1px solid #729bc0;}
-        QPushButton:disabled {background:#2a2a2a;color:#777;}
+        #converter, #form, QScrollArea { background:palette(window); }
+        QLabel, QCheckBox, QRadioButton { font-size:13px; color:palette(text); }
+        #sidebar { background:palette(window); border-right:1px solid palette(mid); }
+        #convertOptions { background:palette(base); border-radius:10px; }
+        QTreeWidget { background:palette(base); color:palette(text); border:1px solid palette(mid);
+            border-radius:8px; font-size:13px; outline:none; }
+        QTreeWidget::item { height:23px; padding:0 3px; }
+        QTreeWidget::item:selected { background:palette(light); color:palette(link); }
+        QHeaderView::section { background:palette(window); border:0; border-bottom:1px solid palette(mid);
+            color:palette(shadow); padding:3px; font-size:12px; }
+        QLineEdit, QSpinBox, QComboBox { padding:3px 7px; min-height:18px; font-size:13px; }
+        QCheckBox::indicator, QRadioButton::indicator { width:14px; height:14px; }
+        QScrollBar:vertical { width:8px; }
+        QPushButton { font-size:13px; padding:4px 10px; min-height:14px; }
+        QPushButton#jumpToOutput { background:transparent; border:none; text-align:left;
+            padding:0 0 0 6px; color:palette(link); font-weight:600; }
+        QPushButton#jumpToOutput:hover { background:palette(midlight); }
+        QPushButton#convertStart:enabled { background:#0967be; color:white; font-weight:600; }
+        QPushButton#convertStart:enabled:hover { background:#0758aa; }
+        QPushButton#convertStart, QPushButton#closeConverter, QPushButton#showOutput { min-height:28px; padding:4px 11px; }
     )" );
     auto layout = new QHBoxLayout ( this );
     layout->setContentsMargins ( 0, 0, 0, 0 );
@@ -476,9 +468,9 @@ Converter::Converter (
     left->setSpacing ( 6 );
     layout->addWidget ( inputs );
     auto title = new QHBoxLayout;
-    title->addWidget ( label ( "文件列表", "font-size:13px;color:white;" ) );
+    title->addWidget ( label ( "文件列表", "font-size:14px;font-weight:600;" ) );
     title->addStretch ();
-    count = label ( "", "font-size:12px;color:#bcbcbc;" );
+    count = label ( "", "font-size:12px;color:palette(shadow);" );
     title->addWidget ( count );
     title->addSpacing ( 12 );
     left->addLayout ( title );
@@ -527,7 +519,7 @@ Converter::Converter (
     select->addWidget ( remove );
     select->addWidget ( addButton );
     left->addLayout ( select );
-    left->addWidget ( label ( "转换设置", "font-size:13px;color:white;padding:3px 0 4px;" ) );
+    left->addWidget ( label ( "转换设置", "font-size:14px;font-weight:600;padding:3px 0 4px;" ) );
     auto area = new QScrollArea;
     area->setWidgetResizable ( true );
     area->setHorizontalScrollBarPolicy ( Qt::ScrollBarAlwaysOff );
@@ -710,7 +702,7 @@ Converter::Converter (
     outputTarget->setAccessibleName ( "保存位置预览" );
     outputTarget->setReadOnly ( true );
     output->addWidget ( outputTarget );
-    auto hint = label ( "同名自动编号，保留原文件。动画导出首帧。", "font-size:12px;color:#bdbdbd" );
+    auto hint = label ( "同名自动编号，保留原文件。动画导出首帧。", "font-size:12px;color:palette(shadow)" );
     hint->setWordWrap ( true );
     output->addWidget ( hint );
     fields->addStretch ();
@@ -733,7 +725,7 @@ Converter::Converter (
     footer = new QBoxLayout ( QBoxLayout::LeftToRight );
     footer->setContentsMargins ( 12, 10, 12, 12 );
     footer->setSpacing ( 8 );
-    summary = label ( "", "color:#c7c7c7" );
+    summary = label ( "", "color:palette(shadow)" );
     summary->setSizePolicy ( QSizePolicy::Ignored, QSizePolicy::Preferred );
     summary->setTextFormat ( Qt::PlainText );
     summary->setObjectName ( "conversionStatus" );
@@ -991,20 +983,20 @@ QList<QSize> Converter::editPresets ()
     dialog.setWindowFlag ( Qt::WindowContextHelpButtonHint, false );
     dialog.resize ( QSize ( 396, 436 ).boundedTo ( screen ()->availableGeometry ().size () - QSize ( 22, 68 ) ) );
     dialog.setStyleSheet ( R"(
-            #presetDialog { background:#252525; }
-            QListWidget { border:1px solid #414141;background:#1c1c1c;border-radius:8px;outline:none; }
+            #presetDialog { background:palette(window); }
+            QListWidget { border:1px solid palette(mid);background:palette(base);border-radius:8px;outline:none; }
             QListWidget::item { padding:6px 10px; }
-            QListWidget::item:hover { background:#303030; }
-            QListWidget::item:selected { background:#244d73; color:white; }
+            QListWidget::item:hover { background:palette(midlight); }
+            QListWidget::item:selected { background:palette(light); color:palette(link); }
             QPushButton { padding:6px 14px;min-height:18px; }
-            QPushButton#presetSave { background:#0078d4; }
-            QPushButton#presetSave:hover { background:#168aea; }
+            QPushButton#presetSave { background:#0967be;color:white; }
+            QPushButton#presetSave:hover { background:#0758aa; }
         )" );
     auto body = new QVBoxLayout ( &dialog );
     body->setContentsMargins ( 16, 14, 16, 14 );
     body->setSpacing ( 10 );
-    body->addWidget ( label ( "常用尺寸", "font-size:15px;color:white;font-weight:600" ) );
-    auto hint = label ( "选择一行可修改宽高，拖动可排序。", "color:#bebebe" );
+    body->addWidget ( label ( "常用尺寸", "font-size:15px;font-weight:600" ) );
+    auto hint = label ( "选择一行可修改宽高，拖动可排序。", "color:palette(shadow)" );
     hint->setWordWrap ( true );
     body->addWidget ( hint );
     auto list = new QListWidget;
@@ -1247,7 +1239,7 @@ void Converter::updateOutput ()
         text = QDir::toNativeSeparators ( QDir ( path ).filePath ( previewName ) );
     outputTarget->setText ( text );
     outputTarget->setToolTip ( Qt::convertFromPlainText ( text ) );
-    outputTarget->setStyleSheet ( valid || index < 0 ? "color:#dfdfdf" : "color:#ffb197" );
+    outputTarget->setStyleSheet ( valid || index < 0 ? "color:palette(text)" : ( colors ().dark ? "color:#ffb49d" : "color:#ad3322" ) );
 }
 void Converter::updateFields ()
 {

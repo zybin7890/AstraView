@@ -27,7 +27,8 @@ enum class Backdrop
     Dark,
     Black,
     White,
-    Blur
+    Blur,
+    Theme
 };
 enum class Alpha
 {
@@ -56,7 +57,7 @@ enum class MouseInput
 };
 struct ViewPrefs
 {
-    Backdrop                   background = Backdrop::Dark;
+    Backdrop                   background = Backdrop::Theme;
     Alpha                      alpha      = Alpha::Grid;
     Sampling                   sampling   = Sampling::Bicubic;
     bool                       stretch = true, wheelTurn = false, animation = true, map = true, arrows = true;

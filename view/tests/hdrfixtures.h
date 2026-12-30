@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-MIT-NC-No-Rust
+// SPDX-License-Identifier: LicenseRef-AGPL-3.0-or-later-NC-NoRust-MITNC-1.0
 #pragma once
 // Synthetic lossless full-range 16x2 AV1 images, YUV444, BT.2020, neutral U/V.
 // PQ chart targets 0, .001, .01, .1, 1, 10, 18, 50, 80, 100, 203, 400, 600,

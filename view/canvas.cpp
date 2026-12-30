@@ -608,7 +608,7 @@ void Canvas::paintBubble ( QPainter& p, const QString& msg, int y )
     p.setPen ( QColor ( 255, 255, 255, 43 ) );
     p.setBrush ( QColor ( 22, 25, 29, 229 ) );
     p.drawRoundedRect ( box, 10, 10 );
-    p.setPen ( light );
+    p.setPen ( Qt::white );
     p.drawText ( box, Qt::AlignCenter, text );
 }
 void Canvas::paintCrop ( QPainter& p )
@@ -621,10 +621,18 @@ void Canvas::paintCrop ( QPainter& p )
         path.addRect ( QRectF ( this->rect () ) );
         path.addRect ( rect );
         p.fillPath ( path, QColor ( 0, 0, 0, 146 ) );
-        p.setPen ( QPen ( Qt::white, 1.4 ) );
+        p.setPen ( QPen ( Qt::white, 1.0 ) );
         p.setBrush ( Qt::NoBrush );
         p.drawRect ( rect );
-        p.setPen ( QColor ( 255, 255, 255, 132 ) );
+        const qreal arm = qMin ( 16., qMin ( rect.width (), rect.height () ) / 4. );
+        p.setPen ( QPen ( Qt::white, 3., Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin ) );
+        for ( int dx : { -1, 1 } )
+            for ( int dy : { -1, 1 } )
+            {
+                QPointF corner ( dx > 0 ? rect.left () : rect.right (), dy > 0 ? rect.top () : rect.bottom () );
+                p.drawPolyline ( QPolygonF{ corner + QPointF ( dx * arm, 0 ), corner, corner + QPointF ( 0, dy * arm ) } );
+            }
+        p.setPen ( QColor ( 255, 255, 255, 125 ) );
         for ( int i = 1; i <= 2; ++i )
         {
             auto x = rect.left () + rect.width () * i / 3, y = rect.top () + rect.height () * i / 3;
@@ -632,10 +640,10 @@ void Canvas::paintCrop ( QPainter& p )
             p.drawLine ( QPointF ( rect.left (), y ), QPointF ( rect.right (), y ) );
         }
     }
-    QString text = pick.isEmpty () ? "拖动框选画面  ·  Esc 取消"
-                                   : QString ( "%1 × %2   ·   Enter 另存选区   ·   Ctrl+C 复制   ·   Esc 取消" )
-                                         .arg ( pick.width () )
-                                         .arg ( pick.height () );
+    QString text = pick.isEmpty () ? "拖动选择裁剪区域    Esc 取消"
+                                   : QString ( "%1 × %2" ).arg ( pick.width () ).arg ( pick.height () );
+    if ( !pick.isEmpty () )
+        text += width () > 450 ? "    Enter 另存    Ctrl+C 复制    Esc 取消" : "    Enter 另存    Esc 取消";
     paintBubble ( p, text, 18 );
 }
 void Canvas::paintMap ( QPainter& p )
@@ -652,7 +660,9 @@ void Canvas::paintMap ( QPainter& p )
         QPointF ( width () - scaledSize.width () - 21, height () - scaledSize.height () - 20 - overlayInset ),
         scaledSize
     );
-    p.fillRect ( navigator.adjusted ( -4, -4, 4, 4 ), QColor ( 20, 23, 28, 199 ) );
+    p.setPen ( QPen ( QColor ( 255, 255, 255, 54 ), 1 ) );
+    p.setBrush ( QColor ( 20, 23, 28, 218 ) );
+    p.drawRoundedRect ( navigator.adjusted ( -6, -6, 6, 6 ), 8, 8 );
     auto ratio = navigator.width () / extent.width ();
     p.setRenderHint ( QPainter::SmoothPixmapTransform, false );
     for ( int i = 0; i < pages.size (); ++i )
@@ -666,7 +676,7 @@ void Canvas::paintMap ( QPainter& p )
     clip.addRect ( navigator );
     clip.addRect ( area );
     p.fillPath ( clip, QColor ( 0, 0, 0, 125 ) );
-    p.setPen ( QPen ( accent, 1.4 ) );
+    p.setPen ( QPen ( colors ().accent, 1.4 ) );
     p.setBrush ( Qt::NoBrush );
     p.drawRect ( area );
 }
@@ -680,7 +690,7 @@ void Canvas::paintArrows ( QPainter& p )
         p.setPen ( Qt::NoPen );
         p.setBrush ( QColor ( 18, 22, 26, side == arrow ? 220 : 130 ) );
         p.drawEllipse ( c, 20, 20 );
-        p.setPen ( QPen ( light, 1.8, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin ) );
+        p.setPen ( QPen ( Qt::white, 1.8, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin ) );
         p.drawPolyline ( QPolygonF (
             { c + QPointF ( -side * 2.5, -6 ), c + QPointF ( side * 3.5, 0 ), c + QPointF ( -side * 2.5, 6 ) }
         ) );
@@ -691,9 +701,9 @@ void Canvas::paintEvent ( QPaintEvent* )
     QPainter p ( this );
     p.fillRect (
         rect (),
-        prefs.background == Backdrop::Black   ? QColor ( Qt::black )
+        images.isEmpty () ? colors ().canvas : prefs.background == Backdrop::Black   ? QColor ( Qt::black )
         : prefs.background == Backdrop::White ? QColor ( Qt::white )
-                                              : QColor ( "#212121" )
+                                              : prefs.background == Backdrop::Theme ? colors ().canvas : QColor ( "#212121" )
     );
     if ( !backdrop.isNull () )
     {
@@ -740,7 +750,7 @@ void Canvas::paintEvent ( QPaintEvent* )
         paintBubble ( p, toast, qMax ( 8, height () - 57 - overlayInset ) );
     if ( spinnerTimer.isActive () )
     {
-        p.setPen ( QPen ( accent, 2.4, Qt::SolidLine, Qt::RoundCap ) );
+        p.setPen ( QPen ( colors ().accent, 2.4, Qt::SolidLine, Qt::RoundCap ) );
         p.drawArc ( QRectF ( width () - 36, 16, 18, 18 ), spinner * 16, 268 * 16 );
     }
 }

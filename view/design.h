@@ -16,7 +16,14 @@ class QVariantAnimation;
 
 namespace view
 {
-inline const QColor accent ( "#79beff" ), light ( "#f1f1f1" ), muted ( "#b8bec5" );
+struct Colors
+{
+    QColor canvas, window, panel, hover, pressed, outline;
+    QColor text, muted, disabled, accent, selection;
+    bool dark;
+};
+const Colors& colors ();
+void applyTheme ( int preference );
 enum class Glyph
 {
     Open,
@@ -78,7 +85,7 @@ enum class Glyph
     List,
     Hdr
 };
-QIcon        icon ( Glyph glyph, QColor color = light );
+QIcon        icon ( Glyph glyph, QColor color = {} );
 QToolButton* tool ( Glyph, const QString& name, const QString& tip, int side = 36 );
 QLabel*      label ( const QString& text, const QString& style = {} );
 QWidget*     divider ( bool horizontal = false );

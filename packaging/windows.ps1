@@ -7,7 +7,7 @@ param(
     [Parameter(Mandatory)][string]$Destination,
     [string]$SevenZip="$env:ProgramFiles\7-Zip",
     [string]$Iscc='ISCC.exe',
-    [string]$Version='1.13.3',
+    [string]$Version='1.14.0',
     [switch]$StageOnly,
     [switch]$PortableOnly
 )

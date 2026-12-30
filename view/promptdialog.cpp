@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-MIT-NC-No-Rust
+// SPDX-License-Identifier: LicenseRef-AGPL-3.0-or-later-NC-NoRust-MITNC-1.0
 #include "design.h"
 #include "window.h"
 
@@ -55,7 +55,7 @@ QPixmap thumbnail ( const QImage& image, qreal dpr )
     QPainterPath shape;
     shape.addRoundedRect ( result.rect (), 8 * dpr, 8 * dpr );
     paint.setClipPath ( shape );
-    paint.fillRect ( result.rect (), QColor ( "#151515" ) );
+    paint.fillRect ( result.rect (), colors ().canvas );
     int size = qMin ( image.width (), image.height () );
     paint.drawImage (
         result.rect (),
@@ -81,12 +81,12 @@ public:
         {
             p->setRenderHint ( QPainter::Antialiasing );
             p->setPen ( Qt::NoPen );
-            p->setBrush ( QColor ( "#234d70" ) );
+            p->setBrush ( colors ().selection );
             p->drawRoundedRect ( row.adjusted ( index.column () ? -8 : 0, 1, index.column () ? 0 : 8, -1 ), 6, 6 );
         }
         const auto target = row.adjusted ( 10, 0, -7, 0 );
         p->setFont ( option.font );
-        p->setPen ( selected ? QColor ( "#ffffff" ) : index.column () ? QColor ( "#eef1f4" ) : QColor ( "#aeb7c1" ) );
+        p->setPen ( selected ? colors ().accent : index.column () ? colors ().text : colors ().muted );
         auto text = option.fontMetrics.elidedText ( index.data ().toString (), Qt::ElideRight, target.width () );
         p->drawText ( target, Qt::AlignLeft | Qt::AlignVCenter | Qt::TextSingleLine, text );
         p->restore ();
@@ -168,12 +168,12 @@ class PromptDialog final : public QDialog
         box->setWordWrapMode ( QTextOption::WrapAtWordBoundaryOrAnywhere );
         box->setHorizontalScrollBarPolicy ( Qt::ScrollBarAlwaysOff );
         box->setStyleSheet (
-            "QPlainTextEdit{background:#191919;color:#f1f4f7;border:1px solid #383838;"
+            "QPlainTextEdit{background:palette(base);color:palette(text);border:1px solid palette(mid);"
             "border-radius:9px;padding:9px;selection-color:white;selection-background-color:#1267aa;}"
-            "QPlainTextEdit:focus{border-color:#5999ca;}"
+            "QPlainTextEdit:focus{border-color:palette(link);}"
         );
         auto palette = box->palette ();
-        palette.setColor ( QPalette::PlaceholderText, QColor ( "#9da6b0" ) );
+        palette.setColor ( QPalette::PlaceholderText, colors ().muted );
         box->setPalette ( palette );
         box->setPlaceholderText ( "图片中未记录此项" );
         return box;
@@ -244,13 +244,13 @@ class PromptDialog final : public QDialog
         table->horizontalHeader ()->setStretchLastSection ( true );
         table->setColumnWidth ( 0, 103 );
         table->setStyleSheet (
-            "QTableWidget{background:#191919;border:1px solid #383838;"
+            "QTableWidget{background:palette(base);border:1px solid palette(mid);"
             "border-radius:9px;padding:4px;outline:none;selection-background-color:transparent;}"
-            "QTableWidget:focus{border-color:#5999ca;}"
+            "QTableWidget:focus{border-color:palette(link);}"
         );
         layout->addWidget ( table, 1 );
         auto row = new QHBoxLayout;
-        key      = label ( "", "font-size:13px;color:#b5c3cf;" );
+        key      = label ( "", "font-size:13px;color:palette(shadow);" );
         key->setSizePolicy ( QSizePolicy::Ignored, QSizePolicy::Preferred );
         row->addWidget ( key, 1 );
         copyValue = tool ( Glyph::Copy, "copyPromptValue", "复制选中参数的值", 29 );
@@ -312,7 +312,7 @@ public:
         name->setSizePolicy ( QSizePolicy::Ignored, QSizePolicy::Preferred );
         name->setText ( name->fontMetrics ().elidedText ( filename, Qt::ElideMiddle, 365 ) );
         identity->addWidget ( name );
-        identity->addWidget ( label ( data.source, "color:#a2c9eb;font-size:13px;" ) );
+        identity->addWidget ( label ( data.source, "color:palette(shadow);font-size:13px;" ) );
         header->addLayout ( identity, 1 );
         auto stages = new Combo;
         stages->setObjectName ( "promptStages" );
@@ -347,7 +347,7 @@ public:
         close->setProperty ( "primary", true );
         close->setMinimumWidth ( 84 );
         close->setDefault ( true );
-        feedback = label ( "", "color:#9dd3ff;font-size:13px;" );
+        feedback = label ( "", "color:palette(shadow);font-size:13px;" );
         feedback->setObjectName ( "promptFeedback" );
         footer->addWidget ( raw );
         footer->addWidget ( feedback );

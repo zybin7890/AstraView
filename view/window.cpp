@@ -415,6 +415,7 @@ void Window::cloneWindow ()
 void Window::setBusy ( bool value )
 {
     busy = value;
+    startPanel->setVisible ( !busy && current < 0 );
     if ( busy )
     {
         canvas->cancelClick ();
@@ -664,6 +665,7 @@ void Window::closeFile ()
     }
     setBusy ( false );
     refreshBars ();
+    popBar ( true, false );
     rearrange ();
 }
 Photo Window::decode ( const Entry& e, bool color, const Cancel& token, bool autoRotate )

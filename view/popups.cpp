@@ -73,7 +73,6 @@ public:
 
 class PicturePopup final : public QWidget
 {
-    QImage background;
 
 public:
     PicturePopup ( QWidget* owner, const QRect& panel )
@@ -83,9 +82,6 @@ public:
         setAttribute ( Qt::WA_TranslucentBackground );
         setAttribute ( Qt::WA_DeleteOnClose );
         setGeometry ( QRect ( owner->mapToGlobal ( panel.topLeft () ), panel.size () ) );
-        auto area = owner->grab ( panel ).toImage ();
-        area.setDevicePixelRatio ( 1. );
-        background = area.scaled ( panel.size () / 13, Qt::IgnoreAspectRatio, Qt::SmoothTransformation );
     }
     void bind ( const QAction* action, QAbstractButton* button )
     {
@@ -98,16 +94,10 @@ public:
     void paintEvent ( QPaintEvent* ) override
     {
         QPainter p ( this );
-        p.setRenderHints ( QPainter::Antialiasing | QPainter::SmoothPixmapTransform );
-        QPainterPath path;
-        path.addRoundedRect ( QRectF ( rect () ).adjusted ( 1, 1, -1, -1 ), 16, 16 );
-        p.setClipPath ( path );
-        p.drawImage ( rect (), background );
-        p.fillPath ( path, QColor ( 30, 30, 31, 181 ) );
-        p.setClipping ( false );
-        p.setPen ( QPen ( QColor ( 136, 136, 136, 191 ), 1. ) );
-        p.setBrush ( Qt::NoBrush );
-        p.drawPath ( path );
+        p.setRenderHint ( QPainter::Antialiasing );
+        p.setPen ( colors ().outline );
+        p.setBrush ( colors ().window );
+        p.drawRoundedRect ( QRectF ( rect () ).adjusted ( .5, .5, -.5, -.5 ), 12, 12 );
     }
     void keyPressEvent ( QKeyEvent* event ) override
     {
@@ -133,11 +123,11 @@ QIcon Window::modeIcon ( Mode mode, bool chosen )
     QPainter p ( &image );
     p.setRenderHint ( QPainter::Antialiasing );
     p.scale ( 3, 3 );
-    QColor color = chosen ? QColor ( "#0078d7" ) : QColor ( "#eeeeee" );
+    const QColor color = chosen ? colors ().accent : colors ().text;
     p.setPen ( QPen ( color, 1., Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin ) );
     if ( chosen )
     {
-        p.setBrush ( Qt::white );
+        p.setBrush ( colors ().selection );
         p.setPen ( Qt::NoPen );
         p.drawRoundedRect ( QRectF ( 0, 0, 28, 18 ), 4, 4 );
         p.setPen ( QPen ( color, 1. ) );
@@ -148,7 +138,7 @@ QIcon Window::modeIcon ( Mode mode, bool chosen )
         p.drawRoundedRect ( QRectF ( 2, 2, 10, 14 ), 1.6, 1.6 );
         p.drawRoundedRect ( QRectF ( 16, 2, 10, 14 ), 1.6, 1.6 );
         p.setCompositionMode ( QPainter::CompositionMode_Source );
-        p.fillRect ( QRectF ( 9, 6, 10, 6 ), chosen ? Qt::white : Qt::transparent );
+        p.fillRect ( QRectF ( 9, 6, 10, 6 ), chosen ? colors ().selection : QColor ( Qt::transparent ) );
         p.setCompositionMode ( QPainter::CompositionMode_SourceOver );
         p.setPen ( QPen ( color, 1.2 ) );
         if ( mode == Mode::PairRtl )
@@ -214,11 +204,9 @@ void Window::filePopup ()
     fileMenu->setMinimumWidth ( 312 );
     fileMenu->setAttribute ( Qt::WA_TranslucentBackground, true );
     fileMenu->setStyleSheet ( R"(
-        QMenu#filePopup { background:#303030; border:1px solid #484848; border-radius:10px; padding:4px 0; font-size:12px; }
-        QMenu#filePopup::item { padding:5px 1px 5px 0; border-radius:5px; min-height:18px; }
-        QMenu#filePopup::item:selected { background:#484848; }
-        QMenu#filePopup::separator { margin:3px 5px 4px; background:#454545; height:1px; }
-        QMenu#filePopup QToolButton:hover {background:#494949;}
+        QMenu#filePopup { padding:5px 6px; }
+        QMenu#filePopup::item { padding:5px 4px 5px 3px; min-height:18px; }
+        QMenu#filePopup::separator { margin:4px 6px; }
     )" );
     auto row = new FileTools;
     auto l   = new QHBoxLayout ( row );
@@ -306,11 +294,12 @@ void Window::displayPopup ()
 {
     refreshActions ();
     popBar ( true, false );
-    const int  w = qMin ( 400, width () - 12 ), h = qMin ( 500, height () - 70 );
+    const int y = top->height () + 6;
+    const int w = qMin ( 394, width () - 12 ), h = qMin ( 528, height () - y - 6 );
     auto       trigger    = commands->findChild<QToolButton*> ( "pictureButton" );
-    const auto iconCenter = trigger->geometry ().center ().x () - trigger->iconSize ().width () / 2 - 1;
+    const auto iconCenter = trigger->mapTo ( sheet, trigger->rect ().center () ).x ();
     int        x          = qBound ( 6, iconCenter - w / 2, width () - w - 6 );
-    auto       popup      = new PicturePopup ( sheet, QRect ( x, 63, w, h ) );
+    auto       popup      = new PicturePopup ( sheet, QRect ( x, y, w, h ) );
     trigger->setDown ( true );
     connect (
         popup,
@@ -322,30 +311,29 @@ void Window::displayPopup ()
         }
     );
     popup->setStyleSheet ( R"(
-        QWidget#picturePopup { color:white; font-size:12px; }
-        QScrollArea,QWidget#inner {background:transparent;border:none;}
-        QFrame#choices { background:rgba(255,255,255,15); border-radius:9px; border:0; }
-        QToolButton[mode="true"], QPushButton#stretchLabel { border:0; background:transparent; text-align:left; padding:0 0 0 9px; color:#fff; font-size:13px; border-radius:7px; }
-        QToolButton[mode="true"]:hover, QPushButton#stretchLabel:hover { background:rgba(255,255,255,21); }
-        QToolButton[mode="true"]:checked { background:rgba(255,255,255,38); }
-        QToolButton[mode="true"]:focus { border:1px solid rgba(200,230,255,125); }
-        QRadioButton { color:#fff; padding-left:8px; spacing:8px; font-size:13px; }
-        QRadioButton::indicator { width:13px; height:13px; }
-        QComboBox#comicWidth { background:rgba(255,255,255,19); border:0; padding:2px 3px; color:white; font-size:11px; }
-        QComboBox#comicWidth:disabled { color:rgba(255,255,255,133); background:transparent; }
-        QComboBox#comicWidth:hover { background:rgba(255,255,255,35); }
-        QSlider::groove:horizontal { height:6px; border-radius:3px; background:rgba(255,255,255,25); }
-        QSlider::sub-page:horizontal:disabled { background:rgba(255,255,255,16); border-radius:3px; }
+        QWidget#picturePopup { color:palette(text); font-size:13px; }
+        QScrollArea, QWidget#inner { background:transparent; border:none; }
+        QFrame#choices { background:palette(base); border-radius:10px; border:none; }
+        QToolButton[mode="true"], QPushButton#stretchLabel { border:1px solid transparent; background:transparent;
+            text-align:left; padding-left:9px; color:palette(text); font-size:13px; border-radius:7px; }
+        QToolButton[mode="true"]:hover, QPushButton#stretchLabel:hover { background:palette(midlight); }
+        QToolButton[mode="true"]:checked { background:palette(light); color:palette(link); }
+        QToolButton[mode="true"]:focus, QPushButton#stretchLabel:focus { border-color:palette(link); }
+        QRadioButton { padding-left:8px; spacing:8px; font-size:13px; }
+        QRadioButton::indicator { width:15px; height:15px; }
+        QComboBox#comicWidth { background:palette(window); border:0; padding:2px 3px; font-size:12px; }
+        QComboBox#comicWidth:disabled { color:palette(shadow); background:transparent; }
+        QComboBox#comicWidth:hover { background:palette(midlight); }
+        QSlider::sub-page:horizontal:disabled { background:palette(mid); }
         QSlider::handle:horizontal:disabled { background:transparent; }
-        QScrollBar:vertical { width:8px; background:transparent; }
-        QScrollBar::handle:vertical { background:#c5c5c5; border-radius:3px; min-height:35px; margin:0 1px; }
+        QScrollBar:vertical { width:8px; }
     )" );
     auto l = new QVBoxLayout ( popup );
     l->setContentsMargins ( 11, 6, 12, 12 );
     l->setSpacing ( 5 );
     auto header = new QHBoxLayout;
     header->addSpacing ( 5 );
-    header->addWidget ( label ( "图像", "color:white;font-weight:600;font-size:16px;" ) );
+    header->addWidget ( label ( "图像", "font-weight:600;font-size:16px;" ) );
     header->addStretch ();
     auto close = tool ( Glyph::Close, "closePicture", "关闭", 34 );
     connect ( close, &QToolButton::clicked, popup, &QWidget::close );
@@ -367,7 +355,7 @@ void Window::displayPopup ()
     {
         if ( list->count () )
             list->addSpacing ( 8 );
-        auto title = label ( name, "font-size:12px;font-weight:600;color:#efefef;padding-left:5px;" );
+        auto title = label ( name, "font-size:13px;font-weight:600;color:palette(shadow);padding-left:5px;" );
         title->setFixedHeight ( 20 );
         list->addWidget ( title );
         auto box = new QFrame;

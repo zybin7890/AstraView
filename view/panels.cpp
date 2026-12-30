@@ -27,7 +27,7 @@ InfoOverlay::InfoOverlay ( QWidget* parent )
         []
         {
             auto f = qApp->font ();
-            f.setPixelSize ( 15 );
+            f.setPixelSize ( 14 );
             f.setWeight ( QFont::Medium );
             return f;
         }()
@@ -36,12 +36,8 @@ InfoOverlay::InfoOverlay ( QWidget* parent )
     {
         auto b = tool ( glyph, id, tip, 30 );
         b->setParent ( this );
-        b->move ( x, 0 );
+        b->move ( x + 10, 8 );
         b->setIconSize ( QSize ( 17, 17 ) );
-        b->setStyleSheet (
-            "QToolButton{background:rgba(103,103,103,200);border:1px solid rgba(255,255,255,60);border-radius:15px;} "
-            "QToolButton:hover{background:#777;} QToolButton:focus{border:1px solid white;}"
-        );
         return b;
     };
     connect ( add ( Glyph::Close, "exifClose", "关闭", 0 ), &QToolButton::clicked, this, &InfoOverlay::dismiss );
@@ -60,13 +56,9 @@ InfoOverlay::InfoOverlay ( QWidget* parent )
     promptButton = new QPushButton ( "生成提示词", this );
     promptButton->setObjectName ( "exifPrompts" );
     promptButton->setToolTip ( "查看生成提示词" );
-    promptButton->setGeometry ( 126, 0, 101, 30 );
+    promptButton->setGeometry ( 132, 8, 103, 30 );
     promptButton->setCursor ( Qt::PointingHandCursor );
-    promptButton->setStyleSheet (
-        "QPushButton{font-size:13px;background:rgba(27,51,71,225);"
-        "color:#e9f6ff;border:1px solid #6294ba;border-radius:15px;padding:0 8px;}"
-        "QPushButton:hover,QPushButton:focus{background:#1565a1;border-color:#abdaff;}"
-    );
+    promptButton->setStyleSheet ( "QPushButton{font-size:13px;color:palette(link);padding:0 8px;}" );
     connect ( promptButton, &QPushButton::clicked, this, &InfoOverlay::prompts );
     promptButton->hide ();
 }
@@ -78,12 +70,11 @@ void InfoOverlay::updateData ( const Entry& entry, const Photo& photo, int index
                                                 : QString ( "RGB" );
     auto bits  = photo.image.depth () >= 64 ? 16 : 8;
     auto bytes = displaySize ( entry.bytes );
-    bytes.remove ( ' ' );
     lines = {
         QString ( "文件名: %1 [%2/%3]" ).arg ( entry.label () ).arg ( index + 1 ).arg ( total ),
         QString ( "图片大小: %1" ).arg ( bytes ),
         QString ( "修改日期: %1" ).arg ( entry.modified.toString ( "yyyy/M/d HH:mm:ss" ) ),
-        QString ( "图片信息: %1x%2 (%3, %4(%5bit))" )
+        QString ( "图片信息: %1 × %2   %3   %4 %5 位" )
             .arg ( size.width () )
             .arg ( size.height () )
             .arg ( photo.format, space )
@@ -95,27 +86,39 @@ void InfoOverlay::updateData ( const Entry& entry, const Photo& photo, int index
     promptButton->setVisible ( generated );
     if ( generated )
         lines.append ( "生成信息: " + photo.prompts.source );
-    int width = generated ? 235 : 130;
+    int width = 286;
     for ( const auto& line : std::as_const ( lines ) )
-        width = qMax ( width, fontMetrics ().horizontalAdvance ( line ) + 18 );
-    resize ( qMin ( width, parentWidget ()->width () - 24 ), 40 + 24 * int ( lines.size () ) );
+    {
+        auto split = line.indexOf ( ": " );
+        auto keyWidth = qMax ( 68, fontMetrics ().horizontalAdvance ( line.left ( split ) ) + 8 );
+        width = qMax ( width, keyWidth + fontMetrics ().horizontalAdvance ( line.mid ( split + 2 ) ) + 32 );
+    }
+    resize ( qMin ( width, qMin ( 430, parentWidget ()->width () - 28 ) ), 58 + 24 * int ( lines.size () ) );
     setAccessibleName ( lines.join ( "\n" ) );
     update ();
 }
 void InfoOverlay::paintEvent ( QPaintEvent* )
 {
     QPainter p ( this );
-    p.setRenderHint ( QPainter::TextAntialiasing );
+    p.setRenderHints ( QPainter::Antialiasing | QPainter::TextAntialiasing );
+    QColor surface = colors ().panel;
+    surface.setAlpha ( 249 );
+    p.setPen ( colors ().outline );
+    p.setBrush ( surface );
+    p.drawRoundedRect ( QRectF ( rect () ).adjusted ( .5, .5, -.5, -.5 ), 12, 12 );
+    p.drawLine ( 14, 45, width () - 14, 45 );
     for ( int i = 0; i < lines.size (); ++i )
     {
-        auto text  = fontMetrics ().elidedText ( lines[ i ], Qt::ElideMiddle, width () - 10 );
-        auto point = QPoint ( 4, 57 + i * 24 );
-        p.setPen ( QColor ( 0, 0, 0, 180 ) );
-        for ( int x = -1; x <= 1; ++x )
-            for ( int y = -1; y <= 1; ++y )
-                p.drawText ( point + QPoint ( x, y ), text );
-        p.setPen ( Qt::white );
-        p.drawText ( point, text );
+        const auto& text = lines[ i ];
+        const auto split = text.indexOf ( ": " );
+        const auto key = text.left ( split );
+        const int labelWidth = qMin ( width () / 3, qMax ( 68, fontMetrics ().horizontalAdvance ( key ) + 8 ) );
+        const QRect row ( 15, 48 + i * 24, width () - 30, 24 );
+        p.setPen ( colors ().muted );
+        p.drawText ( row, Qt::AlignVCenter, fontMetrics ().elidedText ( key, Qt::ElideRight, labelWidth - 5 ) );
+        p.setPen ( colors ().text );
+        const auto value = row.adjusted ( labelWidth, 0, 0, 0 );
+        p.drawText ( value, Qt::AlignVCenter, fontMetrics ().elidedText ( text.mid ( split + 2 ), Qt::ElideMiddle, value.width () ) );
     }
 }
 class Histogram final : public QWidget
@@ -184,13 +187,15 @@ QWidget* scrollPanel ( QWidget* content )
 }
 QLabel* section ( const QString& text )
 {
-    return label ( text, "font-weight:600; color:#e7ebef; padding-top:4px;" );
+    return label ( text, "font-weight:600; color:palette(text); padding-top:4px;" );
 }
 } // namespace
 Panel::Panel ( QWidget* parent )
     : QWidget ( parent )
 {
     setObjectName ( "inspector" );
+    setAttribute ( Qt::WA_StyledBackground );
+    setStyleSheet ( "#inspector{background:palette(window);border-left:1px solid palette(mid);}" );
     setFixedWidth ( 288 );
     auto l = new QVBoxLayout ( this );
     l->setContentsMargins ( 0, 7, 0, 0 );
@@ -216,7 +221,7 @@ QWidget* Panel::buildInfo ()
     auto l      = new QVBoxLayout ( widget );
     l->setContentsMargins ( 16, 8, 16, 17 );
     l->setSpacing ( 12 );
-    name = label ( "", "font-size:15px;font-weight:600;color:#edf2f5" );
+    name = label ( "", "font-size:15px;font-weight:600;color:palette(text)" );
     name->setTextInteractionFlags ( Qt::TextSelectableByMouse );
     name->setSizePolicy ( QSizePolicy::Ignored, QSizePolicy::Preferred );
     levels = new Histogram;
@@ -240,7 +245,7 @@ QWidget* Panel::buildEffects ()
     auto l      = new QVBoxLayout ( widget );
     l->setContentsMargins ( 16, 8, 16, 17 );
     l->setSpacing ( 9 );
-    l->addWidget ( label ( "调整只影响预览，另存后生效。", "font-size:12px; color:#a8b3be" ) );
+    l->addWidget ( label ( "调整只影响预览，另存后生效。", "font-size:12px; color:palette(shadow)" ) );
     l->addWidget ( section ( "明暗与色彩" ) );
     const QStringList names{ "亮度", "对比度", "饱和度", "伽玛" };
     const QStringList ids{ "brightness", "contrast", "saturation", "gamma" };
@@ -254,7 +259,7 @@ QWidget* Panel::buildEffects ()
         s->setMinimumHeight ( 24 );
         s->setAccessibleName ( names[ i ] );
         s->setObjectName ( ids[ i ] );
-        auto v = values[ i ] = label ( "0", "color:#bed1d7" );
+        auto v = values[ i ] = label ( "0", "color:palette(shadow)" );
         v->setAlignment ( Qt::AlignRight | Qt::AlignVCenter );
         v->setFixedWidth ( 38 );
         connect (
@@ -312,7 +317,7 @@ QWidget* Panel::buildEffects ()
     l->addWidget ( divider ( true ) );
     l->addSpacing ( 3 );
     auto buttons = new QHBoxLayout;
-    auto select  = new QPushButton ( icon ( Glyph::Crop ), "框选" );
+    auto select  = new QPushButton ( icon ( Glyph::Crop ), "裁剪" );
     select->setObjectName ( "startCrop" );
     auto reset = new QPushButton ( icon ( Glyph::Reset ), "重置" );
     reset->setObjectName ( "resetEffects" );
@@ -324,7 +329,7 @@ QWidget* Panel::buildEffects ()
     connect ( select, &QPushButton::clicked, this, &Panel::crop );
     connect ( reset, &QPushButton::clicked, this, &Panel::reset );
     l->addLayout ( buttons );
-    auto save = new QPushButton ( icon ( Glyph::Save, QColor ( "#102623" ) ), "另存为…" );
+    auto save = new QPushButton ( icon ( Glyph::Save, Qt::white ), "另存为…" );
     save->setObjectName ( "saveCopy" );
     save->setProperty ( "primary", true );
     save->setCursor ( Qt::PointingHandCursor );
@@ -400,9 +405,9 @@ void Panel::setInfo ( const Entry& entry, const Photo& photo, const QImage& imag
         auto l      = new QHBoxLayout ( widget );
         l->setContentsMargins ( 0, 0, 0, 0 );
         l->setSpacing ( 7 );
-        auto tag = label ( caption, "color:#a9b4be; font-size:13px;" );
+        auto tag = label ( caption, "color:palette(shadow); font-size:13px;" );
         tag->setFixedWidth ( 65 );
-        auto text = label ( value, "color:#ebeff3; font-size:13px;" );
+        auto text = label ( value, "color:palette(text); font-size:13px;" );
         text->setTextInteractionFlags ( Qt::TextSelectableByMouse );
         text->setAlignment ( Qt::AlignRight | Qt::AlignVCenter );
         text->setToolTip ( value );

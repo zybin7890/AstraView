@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: LicenseRef-MIT-NC-No-Rust
+# SPDX-License-Identifier: LicenseRef-AGPL-3.0-or-later-NC-NoRust-MITNC-1.0
 # Offline build with PowerShell 7, CMake, Ninja and WinLibs MinGW-w64.
 param(
     [string]$Workspace = (Join-Path $PWD 'raw-dependency'),

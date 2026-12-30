@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: LicenseRef-MIT-NC-No-Rust
+# SPDX-License-Identifier: LicenseRef-AGPL-3.0-or-later-NC-NoRust-MITNC-1.0
 cmake_minimum_required(VERSION 3.25)
 project(AstraRawDependency LANGUAGES C CXX)
 if(NOT MINGW OR NOT CMAKE_SIZEOF_VOID_P EQUAL 8)

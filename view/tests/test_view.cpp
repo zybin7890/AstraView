@@ -94,7 +94,8 @@ void snapshot ( QWidget* widget, const QString& file, QWidget* overlay = nullptr
     }
     if ( !nativePixels && screen.devicePixelRatio () > 1. )
         screen = screen.scaled ( widget->size (), Qt::KeepAspectRatio, Qt::SmoothTransformation );
-    QVERIFY ( screen.save ( QDir ( directory ).filePath ( file + ".png" ) ) );
+    const auto prefix = QByteArray ( QTest::currentDataTag () ) == "light" ? "light-" : "";
+    QVERIFY ( screen.save ( QDir ( directory ).filePath ( prefix + file + ".png" ) ) );
 }
 QByteArray gifData ()
 {
@@ -2823,12 +2824,132 @@ private slots:
         QVERIFY ( !fit->isChecked () );
         c.reject ();
     }
+    void themeChrome ()
+    {
+        const auto path = dir.filePath ( "appearance.ini" );
+        QSettings config ( path, QSettings::IniFormat );
+        config.setValue ( "keys/exif", "" );
+        config.setValue ( "background", int ( Backdrop::Black ) );
+        Window w ( path );
+        w.prefs.canvas.animation = false;
+        w.resize ( 840, 550 );
+        w.show ();
+        QVERIFY ( QTest::qWaitForWindowExposed ( &w ) );
+        QVERIFY ( w.startPanel->isVisible () );
+        for ( auto id : { "start_open", "start_folder" } )
+        {
+            auto button = w.startPanel->findChild<QPushButton*> ( id );
+            QVERIFY ( button && button->isVisible () && !button->accessibleName ().isEmpty () );
+        }
+        auto preferences = w.findChild<QToolButton*> ( "preferencesButton" );
+        QVERIFY ( preferences && preferences->isVisible () );
+        auto change = [ & ] ( int value, bool accept )
+        {
+            bool edited = false;
+            QTimer::singleShot ( 100, &w, [ & ]
+            {
+                auto dialog = qApp->activeModalWidget ();
+                if ( !dialog )
+                    return;
+                auto tab = dialog->findChild<QToolButton*> ( "settingsTab1" );
+                auto theme = dialog->findChild<QComboBox*> ( "viewTheme" );
+                auto done = dialog->findChild<QPushButton*> ( accept ? "settingsApply" : "settingsCancel" );
+                if ( !tab || !theme || !done )
+                {
+                    dialog->close ();
+                    return;
+                }
+                QTest::mouseClick ( tab, Qt::LeftButton );
+                theme->setFocus ();
+                QTest::keyClick ( theme, value == 1 ? Qt::Key_End : Qt::Key_Home );
+                edited = theme->isVisible () && theme->currentIndex () == value;
+                QTest::mouseClick ( done, Qt::LeftButton );
+            } );
+            QTest::mouseClick ( preferences, Qt::LeftButton );
+            QVERIFY ( edited );
+        };
+        const auto initial = w.palette ().color ( QPalette::Window );
+        change ( 1, false );
+        QCOMPARE ( w.palette ().color ( QPalette::Window ), initial );
+        change ( 1, true );
+        QVERIFY ( w.palette ().color ( QPalette::Window ).lightness () > 220 );
+        QCOMPARE ( w.prefs.canvas.background, Backdrop::Black );
+        QVERIFY ( w.actions[ "exif" ]->shortcuts ().isEmpty () );
+        w.open ( { first } );
+        QTRY_VERIFY ( w.loaded () );
+        QVERIFY ( !w.startPanel->isVisible () );
+        w.popBar ( true, true );
+        for ( int width : { 390, 465, 495, 565, 640, 701, 768, 853, 1100, 1280 } )
+        {
+            w.resize ( width, 460 );
+            QCoreApplication::processEvents ( QEventLoop::ExcludeUserInputEvents );
+            w.popBar ( true, true );
+            for ( auto bar : { w.top, w.bottom } )
+            {
+                QVERIFY ( w.sheet->rect ().contains ( bar->geometry () ) );
+                for ( auto child : bar->findChildren<QAbstractButton*> () )
+                {
+                    if ( !child->isVisible () || child->window () != &w )
+                        continue;
+                    const QRect box ( child->mapTo ( bar, QPoint () ), child->size () );
+                    QVERIFY2 ( bar->rect ().contains ( box ), qPrintable ( child->objectName () + QString::number ( width ) ) );
+                }
+            }
+            QVERIFY2 ( !w.fileTitle->text ().isEmpty () && w.fileTitle->width () > 34,
+                       qPrintable ( QString ( "window %1, caption %2, text %3" ).arg ( width ).arg ( w.fileTitle->width () ).arg ( w.fileTitle->text () ) ) );
+            if ( width == 390 || width == 853 || width == 1280 )
+                snapshot ( &w, "chrome-" + QString::number ( width ) );
+        }
+        w.resize ( 853, 620 );
+        w.toggleStrip ();
+        QTest::qWait ( 150 );
+        w.popBar ( true, true );
+        snapshot ( &w, "chrome-strip" );
+        auto crop = w.findChild<QToolButton*> ( "cropButton" );
+        QVERIFY ( crop && crop->isVisible () );
+        QTest::mouseClick ( crop, Qt::LeftButton );
+        auto c = w.surface ();
+        QVERIFY ( c->cropping () );
+        w.popBar ( false, false );
+        auto center = c->rect ().center ();
+        QTest::mousePress ( c, Qt::LeftButton, Qt::NoModifier, center - QPoint ( 104, 126 ) );
+        auto end = center + QPoint ( 112, 142 );
+        QMouseEvent drag ( QEvent::MouseMove, end, c->mapToGlobal ( end ), Qt::NoButton, Qt::LeftButton, {} );
+        QCoreApplication::sendEvent ( c, &drag );
+        QTest::mouseRelease ( c, Qt::LeftButton, {}, end );
+        QVERIFY ( !c->selection ().isEmpty () );
+        snapshot ( &w, "chrome-crop" );
+        // Offscreen platforms don't restore the active window when an options
+        // dialog closes. Window shortcuts need the same focus as a real click.
+        w.activateWindow ();
+        c->setFocus ();
+        QTRY_VERIFY ( c->hasFocus () );
+        QTest::keyClick ( c, Qt::Key_Escape );
+        QVERIFY ( !c->cropping () );
+        w.closeFile ();
+        QVERIFY ( w.startPanel->isVisible () );
+        w.close ();
+        Window restored ( path );
+        QCOMPARE ( restored.prefs.theme, 1 );
+        QCOMPARE ( restored.prefs.canvas.background, Backdrop::Black );
+        QVERIFY ( restored.actions[ "exif" ]->shortcuts ().isEmpty () );
+    }
+
+    void visualWorkflows_data ()
+    {
+        QTest::addColumn<int> ( "theme" );
+        QTest::newRow ( "dark" ) << 0;
+        QTest::newRow ( "light" ) << 1;
+    }
     void visualWorkflows ()
     {
+        QFETCH ( int, theme );
         auto source = qEnvironmentVariable ( "ASTRA_VIEW_FIXTURE" );
         if ( source.isEmpty () )
             source = second;
-        Window w ( dir.filePath ( "visual.ini" ) );
+        auto config = dir.filePath ( QString ( "visual-%1.ini" ).arg ( theme ) );
+        QSettings ( config, QSettings::IniFormat ).setValue ( "theme", theme );
+        Window w ( config );
         w.resize ( 853, 1035 );
         w.show ();
         QVERIFY ( QTest::qWaitForWindowExposed ( &w ) );
@@ -2982,6 +3103,7 @@ private slots:
         qInfo ().noquote () << title << "|" << aboutTitle << "|" << converterTitle;
         w.togglePanel ( 1 );
         QVERIFY ( w.panel->isVisible () );
+        QVERIFY ( !w.panel->geometry ().intersects ( w.top->geometry () ) || !w.topVisible );
         snapshot ( &w, "08-adjust" );
         w.togglePanel ( 0 );
         snapshot ( &w, "09-detail" );

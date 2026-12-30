@@ -28,8 +28,8 @@ void drawPreview ( QPainter& p, const QRectF& frame, const QImage& photo, bool s
     p.save ();
     p.setRenderHints ( QPainter::SmoothPixmapTransform | QPainter::Antialiasing );
     QPainterPath path;
-    path.addRoundedRect ( frame, 5, 5 );
-    p.fillPath ( path, QColor ( "#262a2f" ) );
+    path.addRoundedRect ( frame, 7, 7 );
+    p.fillPath ( path, colors ().hover );
     p.save ();
     p.setClipPath ( path );
     if ( !photo.isNull () )
@@ -43,17 +43,19 @@ void drawPreview ( QPainter& p, const QRectF& frame, const QImage& photo, bool s
     }
     else
     {
-        p.setPen ( muted );
-        p.drawText ( frame, Qt::AlignCenter, broken ? "×" : "…" );
+        p.setPen ( colors ().muted );
+        auto box = QRect ( 0, 0, 20, 20 );
+        box.moveCenter ( frame.center ().toPoint () );
+        icon ( broken ? Glyph::Close : Glyph::View, colors ().muted ).paint ( &p, box );
     }
     if ( !selected && !hover )
         p.fillRect ( frame, QColor ( 0, 0, 0, 28 ) );
     p.restore ();
     if ( selected || hover )
     {
-        p.setPen ( QPen ( selected ? accent : QColor ( "#9aabae" ), selected ? 2. : 1. ) );
+        p.setPen ( QPen ( selected ? colors ().accent : colors ().muted, selected ? 2. : 1. ) );
         p.setBrush ( Qt::NoBrush );
-        p.drawRoundedRect ( frame.adjusted ( -3, -3, 3, 3 ), 7, 7 );
+        p.drawRoundedRect ( frame.adjusted ( -3, -3, 3, 3 ), 10, 10 );
     }
     p.restore ();
 }
@@ -178,7 +180,8 @@ void Filmstrip::resizeEvent ( QResizeEvent* )
 void Filmstrip::paintEvent ( QPaintEvent* )
 {
     QPainter p ( this );
-    p.fillRect ( rect (), QColor ( "#131518" ) );
+    p.fillRect ( rect (), colors ().window );
+    p.fillRect ( 0, 0, width (), 1, colors ().outline );
     for ( int n = 0; n < capacity () && n + first < entries.size (); ++n )
     {
         const int    i     = n + first;
@@ -189,7 +192,7 @@ void Filmstrip::paintEvent ( QPaintEvent* )
     }
     if ( hasFocus () )
     {
-        p.setPen ( accent );
+        p.setPen ( colors ().accent );
         p.drawLine ( 0, height () - 1, width (), height () - 1 );
     }
 }
@@ -299,7 +302,7 @@ public:
             opts.state & QStyle::State_MouseOver,
             broken
         );
-        p->setPen ( opts.state & QStyle::State_Selected ? accent : light );
+        p->setPen ( opts.state & QStyle::State_Selected ? colors ().accent : colors ().text );
         p->drawText (
             QRect ( box.left (), box.bottom () + 4, box.width (), 22 ),
             Qt::AlignCenter,
@@ -323,7 +326,7 @@ int choosePage ( QWidget* parent, Thumbnails* thumbs, const QList<Entry>& entrie
     search->setPlaceholderText ( "搜索文件名" );
     search->setClearButtonEnabled ( true );
     search->setAccessibleName ( "搜索文件名" );
-    auto counter = label ( "", "color:#a8b3be" );
+    auto counter = label ( "", "color:palette(shadow)" );
     top->addWidget ( search, 1 );
     top->addWidget ( counter );
     l->addLayout ( top );

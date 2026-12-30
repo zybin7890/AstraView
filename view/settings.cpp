@@ -161,7 +161,8 @@ void integerPreferences ( Preferences& p, F field )
     field ( "sort", p.sort, 0, 4 );
     field ( "group", p.group, 0, 2 );
     field ( "artGroup", p.artGroup, 0, 2 );
-    field ( "background", p.canvas.background, 0, 3 );
+    field ( "background", p.canvas.background, 0, 4 );
+    field ( "theme", p.theme, 0, 1 );
     field ( "transparency", p.canvas.alpha, 0, 3 );
     field ( "sampling", p.canvas.sampling, 0, 3 );
     field ( "filter", p.canvas.filter, 0, 2 );
@@ -185,8 +186,8 @@ public:
     {
         QPainter p ( this );
         p.setRenderHint ( QPainter::Antialiasing );
-        p.setPen ( QColor ( "#474747" ) );
-        p.setBrush ( QColor ( "#212121" ) );
+        p.setPen ( colors ().outline );
+        p.setBrush ( colors ().window );
         p.drawRoundedRect ( QRectF ( rect () ).adjusted ( .5, .5, -.5, -.5 ), 11, 11 );
     }
 };
@@ -196,14 +197,14 @@ public:
     explicit DragTitle ( const QString& text, QDialog* dialog )
         : QWidget ( dialog )
     {
-        setFixedHeight ( 34 );
+        setFixedHeight ( 40 );
         auto row = new QHBoxLayout ( this );
         row->setContentsMargins ( 15, 0, 8, 0 );
         row->setSpacing ( 9 );
         auto mark = label ( "" );
         mark->setPixmap ( qApp->windowIcon ().pixmap ( QSize ( 20, 20 ), devicePixelRatioF () ) );
         row->addWidget ( mark );
-        row->addWidget ( label ( text, "font-size:12px;color:#fff;" ) );
+        row->addWidget ( label ( text, "font-size:14px;font-weight:600;" ) );
         row->addStretch ();
         auto close = tool ( Glyph::Close, "dialogClose", "关闭", 30 );
         close->setIconSize ( QSize ( 16, 16 ) );
@@ -235,7 +236,7 @@ public:
         setBuddy ( field );
         setWordWrap ( true );
         setTextFormat ( Qt::PlainText );
-        setStyleSheet ( "font-size:13px;color:#f6f6f6;" );
+        setStyleSheet ( "font-size:14px;" );
         if ( qobject_cast<QCheckBox*> ( field ) )
             setCursor ( Qt::PointingHandCursor );
     }
@@ -265,10 +266,10 @@ struct OptionPage
     QVBoxLayout* rows    = nullptr;
     OptionPage ( QStackedWidget* stack )
     {
-        body->setContentsMargins ( 18, 26, 24, 20 );
+        body->setContentsMargins ( 18, 4, 20, 18 );
         body->setSpacing ( 8 );
         body->setAlignment ( Qt::AlignTop );
-        content->setStyleSheet ( "QWidget#page{background:#212121;}" );
+        content->setStyleSheet ( "QWidget#page{background:palette(window);}" );
         content->setObjectName ( "page" );
         auto area = new QScrollArea;
         area->setWidgetResizable ( true );
@@ -279,13 +280,13 @@ struct OptionPage
     void group ( const QString& name )
     {
         if ( rows )
-            body->addSpacing ( 20 );
-        auto title = label ( name, "font-weight:600;font-size:16px;padding-left:6px;color:white;" );
+            body->addSpacing ( 12 );
+        auto title = label ( name, "font-weight:600;font-size:16px;padding-left:3px;" );
         title->setFixedHeight ( 24 );
         body->addWidget ( title );
         auto box = new QFrame;
         box->setObjectName ( "groupBox" );
-        box->setStyleSheet ( "#groupBox{background:#262626;border-radius:8px;}" );
+        box->setStyleSheet ( "#groupBox{background:palette(base);border-radius:11px;}" );
         rows = new QVBoxLayout ( box );
         rows->setContentsMargins ( 0, 0, 0, 0 );
         rows->setSpacing ( 0 );
@@ -296,15 +297,15 @@ struct OptionPage
         if ( rows->count () )
         {
             auto line = new QWidget;
-            line->setStyleSheet ( "background:#333333;margin:0 9px;" );
+            line->setStyleSheet ( "background:palette(window);margin:0 14px;" );
             line->setFixedHeight ( 1 );
             rows->addWidget ( line );
         }
         auto w = new QWidget;
         auto l = new QHBoxLayout ( w );
-        l->setContentsMargins ( 12, 2, 8, 2 );
+        l->setContentsMargins ( 14, 3, 14, 3 );
         l->setSpacing ( 10 );
-        w->setMinimumHeight ( 36 );
+        w->setMinimumHeight ( 43 );
         auto text = new SettingLabel ( name, field );
         l->addWidget ( text, 1 );
         l->addWidget ( field );
@@ -328,7 +329,7 @@ struct OptionPage
         return sw;
     }
     template <typename T>
-    void choice ( const QString& name, T& value, const QStringList& names )
+    Combo* choice ( const QString& name, T& value, const QStringList& names )
     {
         auto box = new Combo;
         box->addItems ( names );
@@ -347,6 +348,7 @@ struct OptionPage
             }
         );
         row ( name, box );
+        return box;
     }
     void number ( const QString& name, int& value, int min, int max, QString units )
     {
@@ -367,7 +369,7 @@ struct OptionPage
     }
     void paragraph ( const QString& text )
     {
-        auto l = label ( text, "font-size:13px; color:#c6c6c6; padding:10px 12px;" );
+        auto l = label ( text, "font-size:13px; color:palette(shadow); padding:10px 12px;" );
         l->setWordWrap ( true );
         l->setTextInteractionFlags ( Qt::TextSelectableByMouse );
         rows->addWidget ( l );
@@ -388,8 +390,8 @@ void setupTable ( QTableWidget* table, QStringList headings )
     table->setSelectionMode ( QAbstractItemView::SingleSelection );
     table->setShowGrid ( false );
     table->setStyleSheet (
-        "QTableWidget{background:#252525;border:0;selection-background-color:#165992;selection-color:white;}"
-        "QHeaderView::section{background:#333;color:#eee;border:0;padding:5px;}"
+        "QTableWidget{background:palette(base);border:0;selection-background-color:palette(light);selection-color:palette(link);}"
+        "QHeaderView::section{background:palette(window);color:palette(shadow);font-weight:600;border:0;padding:6px;}"
     );
 }
 void applyShortcuts ( QAction* action, const QString& value )
@@ -439,6 +441,7 @@ void Window::loadSettings ()
     }
     favorites          = settings.value ( "bookmarks" ).toStringList ();
     prefs.photoFolders = settings.value ( "photoFolders" ).toStringList ().mid ( 0, 20 );
+    applyTheme ( prefs.theme );
     if ( prefs.uiFont != qApp->font ().pixelSize () )
     {
         auto font = qApp->font ();
@@ -514,29 +517,29 @@ void Window::options ()
     d.resize ( QSize ( 900, 650 ).boundedTo ( screen ()->availableGeometry ().size () - QSize ( 20, 20 ) ) );
     d.setStyleSheet ( R"(
         #viewSettings { background:transparent; }
-        QScrollArea { background:#212121; }
-        QComboBox,QSpinBox {background:#303030;color:#fff;border:1px solid #383838;border-radius:6px;min-height:18px;padding:3px 7px;font-size:12px;}
-        QComboBox[inlineChoice="true"] {font-size:13px;min-height:21px;}
-        QPushButton {background:#343434;border:0;border-radius:6px;min-height:18px;padding:5px 12px;font-size:12px;}
-        QPushButton:hover {background:#464646;}
-        QPushButton#settingsApply {background:#0077d4;border-radius:6px;color:#fff;font-weight:600;min-height:22px;}
-        QPushButton#settingsApply:hover {background:#168bee;}
-        QPushButton#settingsReset {background:transparent;}
-        QPushButton#settingsReset:hover {background:#333333;}
-        QToolButton[nav="true"] {color:#f6f6f6; background:transparent; border:0; border-radius:7px;padding-left:7px;text-align:left;font-size:12px;}
-        QToolButton[nav="true"]:hover {background:#292929;}
-        QToolButton[nav="true"]:checked {background:#303030;color:#fff;}
-        QToolButton[nav="true"]:focus,QPushButton:focus {border:1px solid #80b9e9;}
+        QScrollArea { background:palette(window); }
+        QComboBox, QSpinBox { border-radius:6px; min-height:19px; padding:3px 7px; font-size:13px; }
+        QComboBox[inlineChoice="true"] { min-height:23px; }
+        QPushButton { min-height:18px; padding:5px 12px; font-size:13px; }
+        QPushButton#settingsApply { background:#0967be; color:white; border:none; font-weight:600; }
+        QPushButton#settingsApply:hover { background:#0758aa; }
+        QPushButton#settingsReset { background:transparent; border-color:transparent; }
+        QPushButton#settingsReset:hover { background:palette(midlight); }
+        QToolButton[nav="true"] { color:palette(text); background:transparent; border:1px solid transparent;
+            border-radius:8px; padding-left:9px; text-align:left; font-size:14px; }
+        QToolButton[nav="true"]:hover { background:palette(midlight); }
+        QToolButton[nav="true"]:checked { background:palette(light); color:palette(link); font-weight:600; }
+        QToolButton[nav="true"]:focus, QPushButton:focus { border:1px solid palette(link); }
     )" );
     auto main = new QVBoxLayout ( &d );
     main->setContentsMargins ( 0, 0, 0, 0 );
     main->setSpacing ( 0 );
     main->addWidget ( new DragTitle ( "设置", &d ) );
     auto middle = new QHBoxLayout;
-    middle->setContentsMargins ( 6, 7, 1, 0 );
+    middle->setContentsMargins ( 10, 8, 4, 0 );
     middle->setSpacing ( 4 );
     auto nav = new QVBoxLayout;
-    nav->setSpacing ( 4 );
+    nav->setSpacing ( 2 );
     auto pages = new QStackedWidget;
     pages->setObjectName ( "settingsPages" );
     auto buttons = new QButtonGroup ( &d );
@@ -573,10 +576,10 @@ void Window::options ()
         b->setProperty ( "nav", true );
         b->setObjectName ( "settingsTab" + QString::number ( i ) );
         b->setText ( " " + tabs[ i ] );
-        b->setIcon ( icon ( glyphs[ i ], Qt::white ) );
+        b->setIcon ( icon ( glyphs[ i ] ) );
         b->setSizePolicy ( QSizePolicy::Expanding, QSizePolicy::Expanding );
         b->setMinimumHeight ( 25 );
-        b->setMaximumSize ( 140, 40 );
+        b->setMaximumSize ( 146, 40 );
         b->setToolButtonStyle ( Qt::ToolButtonTextBesideIcon );
         b->setIconSize ( QSize ( 20, 20 ) );
         b->setCheckable ( true );
@@ -591,7 +594,7 @@ void Window::options ()
     nav->setContentsMargins ( 0, 1, 0, 0 );
     navPane->setMaximumHeight ( 1 + int ( tabs.size () ) * ( 40 + nav->spacing () ) - nav->spacing () );
     auto navArea = new QScrollArea;
-    navArea->setFixedWidth ( 144 );
+    navArea->setFixedWidth ( 150 );
     navArea->setWidgetResizable ( true );
     navArea->setHorizontalScrollBarPolicy ( Qt::ScrollBarAlwaysOff );
     navArea->setWidget ( navPane );
@@ -602,7 +605,7 @@ void Window::options ()
     connect ( buttons, &QButtonGroup::idClicked, pages, &QStackedWidget::setCurrentIndex );
 
     OptionPage general ( pages );
-    general.group ( "常规设置" );
+    general.group ( "常规" );
     general.toggle ( "按 ESC 退出", draft.escapeQuit );
     general.toggle ( "不允许运行多个 AstraView 实例", draft.singleInstance )->setToolTip ( "重启应用后生效" );
     general.toggle ( "删除文件时确认", draft.confirmDelete );
@@ -611,9 +614,9 @@ void Window::options ()
     general.toggle ( "吸附窗口", draft.snap );
 #endif
     const QStringList ends{ "无操作", "询问", "转到首个文件", "转到下一个文件夹" };
-    general.choice ( "在最后/第一张图像上时的操作", draft.lastAction, ends );
-    general.choice ( "在压缩包中最后/第一张图像上时的操作", draft.lastArchive, ends );
-    general.group ( "更新设置" );
+    general.choice ( "图片翻到首尾时", draft.lastAction, ends );
+    general.choice ( "压缩包内翻到首尾时", draft.lastArchive, ends );
+    general.group ( "更新" );
     auto checkUpdates = general.toggle ( "发现最新版本时通知我", draft.checkUpdates );
     checkUpdates->setObjectName ( "checkUpdates" );
     checkUpdates->setToolTip (
@@ -624,7 +627,10 @@ void Window::options ()
     previewUpdates->setToolTip ( "手动检查和启动时检查都包含测试版本。" );
 
     OptionPage appearance ( pages );
-    appearance.group ( "浏览设置" );
+    appearance.group ( "外观" );
+    appearance.choice ( "界面主题", draft.theme, { "深色", "浅色" } )->setObjectName ( "viewTheme" );
+    appearance.choice ( "图片背景", draft.canvas.background, { "深灰色", "黑色", "白色", "模糊背景", "跟随界面" } );
+    appearance.group ( "浏览" );
     appearance.toggle ( "锁定顶部菜单栏", draft.lockTop );
     appearance.toggle ( "显示主窗口边框", draft.showBorder );
     appearance.toggle ( "锁定底部控制栏", draft.lockBottom );
@@ -634,7 +640,6 @@ void Window::options ()
     appearance.toggle ( "显示左、右箭头", draft.canvas.arrows );
     appearance.toggle ( "放大图片时在右下角显示导航图", draft.canvas.map );
     appearance.toggle ( "显示鼠标悬浮工具提示", draft.hints );
-    appearance.choice ( "背景颜色", draft.canvas.background, { "深灰色", "黑色", "白色", "模糊背景" } );
     appearance.group ( "漫画模式" );
     appearance.number ( "漫画宽度，0 表示适合窗口", draft.canvas.comicWidth, 0, 16384, " px" );
     appearance.number ( "相邻图片的间距", draft.canvas.comicGap, 0, 256, " px" );
@@ -986,14 +991,21 @@ void Window::options ()
     language.paragraph ( "中文（简体）" );
     language.number ( "界面字号", draft.uiFont, 12, 19, " px" );
     auto footer = new QHBoxLayout;
-    footer->setContentsMargins ( 8, 8, 8, 8 );
+    footer->setContentsMargins ( 12, 9, 20, 12 );
+    footer->setSpacing ( 8 );
     auto reset = compactButton ( "重置" );
     reset->setObjectName ( "settingsReset" );
     auto apply = compactButton ( "确定" );
+    apply->setDefault ( true );
     apply->setFixedSize ( 100, 32 );
     apply->setObjectName ( "settingsApply" );
     footer->addWidget ( reset );
     footer->addStretch ();
+    auto cancel = compactButton ( "取消" );
+    cancel->setObjectName ( "settingsCancel" );
+    cancel->setFixedSize ( 88, 32 );
+    connect ( cancel, &QPushButton::clicked, &d, &QDialog::reject );
+    footer->addWidget ( cancel );
     footer->addWidget ( apply );
     main->addLayout ( footer );
     connect ( apply, &QPushButton::clicked, &d, &QDialog::accept );
@@ -1046,6 +1058,18 @@ void Window::options ()
     }
     auto old = prefs;
     prefs    = draft;
+    if ( old.theme != prefs.theme )
+    {
+        applyTheme ( prefs.theme );
+        for ( auto* widget : qApp->topLevelWidgets () )
+            if ( auto* window = qobject_cast<Window*> ( widget ) )
+            {
+                window->prefs.theme = prefs.theme;
+                window->commands->findChild<QToolButton*> ( "pictureButton" )->setProperty ( "viewMode", -1 );
+                window->refreshBars ();
+                window->applyBorder ();
+            }
+    }
     if ( old.pinned != prefs.pinned )
         setPinned ( prefs.pinned );
     if ( old.uiFont != prefs.uiFont )
@@ -1107,7 +1131,7 @@ void Window::shortcutGuide ()
     banner->addWidget ( logo );
     banner->addSpacing ( 5 );
     banner->addWidget ( label ( "AstraView", "font-weight:600;font-size:21px;" ) );
-    banner->addWidget ( label ( QCoreApplication::applicationVersion (), "color:#afb7c2;" ) );
+    banner->addWidget ( label ( QCoreApplication::applicationVersion (), "color:palette(shadow);" ) );
     banner->addStretch ();
     banner->addWidget ( label ( "键盘快捷键", "font-weight:600;" ) );
     l->addLayout ( banner );
@@ -1145,7 +1169,7 @@ void Window::shortcutGuide ()
                 );
         }
     );
-    l->addWidget ( label ( "F5 → 键盘  可编辑快捷键", "color:#adb6bf" ) );
+    l->addWidget ( label ( "F5 → 键盘  可编辑快捷键", "color:palette(shadow)" ) );
     dialog.exec ();
 }
 void Window::showBookmarks ()
@@ -1331,12 +1355,12 @@ void Window::hdrInfo ()
 #ifdef Q_OS_WIN
     text += "\n开启 Windows HDR 后，也可查看原生 HDR。";
 #endif
-    auto hint = label ( text, "color:#b9c6d2;" );
+    auto hint = label ( text, "color:palette(shadow);" );
     hint->setWordWrap ( true );
     hint->setMinimumWidth ( 350 );
     l->addWidget ( hint );
 #else
-    l->addWidget ( label ( "当前绘图后端以 SDR 显示，暂不支持原生 HDR 输出。", "color:#edc68c;" ) );
+    l->addWidget ( label ( "当前绘图后端以 SDR 显示，暂不支持原生 HDR 输出。", "color:palette(shadow);" ) );
 #endif
 #ifdef Q_OS_WIN
     auto display = compactButton ( "打开 Windows 显示设置" );

@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: LicenseRef-MIT-NC-No-Rust
+# SPDX-License-Identifier: LicenseRef-AGPL-3.0-or-later-NC-NoRust-MITNC-1.0
 # Offline rebuild of the shared libheif decoder, using the same shared
 # libde265 as AstraBpg. Run under PowerShell 7 with MinGW, CMake and Ninja.
 param(

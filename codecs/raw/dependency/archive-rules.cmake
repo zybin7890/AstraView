@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: LicenseRef-MIT-NC-No-Rust
+# SPDX-License-Identifier: LicenseRef-AGPL-3.0-or-later-NC-NoRust-MITNC-1.0
 # MinGW's GNU ar/ranlib can otherwise embed per-object wall-clock times.
 # This include is scoped to the standalone libjxl build, never the viewer.
 foreach(lang C CXX)

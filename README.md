@@ -62,14 +62,18 @@ Windows 和 Debian 均可打开 JPEG XR（JXR、WDP、HDP）、DDS 和 BPG。DDS
 
 ## 安装
 
-1.13.3 预览版提供 Windows 便携 ZIP 和 Debian 安装包。对话框的默认按钮使用蓝色高亮。Windows 11 下，窗口重建后会恢复深色标题栏和边框。
+1.14.0 预览版提供 Windows 便携 ZIP 和 Debian 安装包。
+
+- 在空白画布选择图片、打开文件夹，或直接拖入压缩包。打开图片后，移到顶部显示菜单，移到底部显示悬浮工具栏。窗口较窄时，更多操作收在省略号菜单里。
+- 按 F5，在“浏览”里切换深色与浅色主题。图片背景可跟随界面，也可单独指定。旧版设定的背景、快捷键和已清空的按键继续生效。
+- 按 T 展开缩略图，按 Tab 查看图片信息。按 C 框选裁剪区域，回车另存，Esc 取消。这些按键采用默认配置。
 
 Windows 11 x64 可选当前用户安装包或便携 ZIP。便携版请完整解压到可写目录，再打开 `AstraView.exe`。程序旁的空文件 `portable.flag` 启用便携模式，设置、历史和手动设置壁纸时生成的副本保存在同级 `Data` 文件夹，与安装版分开。发行包未做代码签名，可按同一版本的 `SHA256SUMS.txt` 核对文件。
 
 Debian 13 amd64 下载 DEB 后，在下载目录运行以下命令。
 
 ```sh
-sudo apt install ./astraview_1.13.3_amd64.deb
+sudo apt install ./astraview_1.14.0_amd64.deb
 ```
 
 请启用 Debian 13 安全更新源。BPG 解码使用系统的 libde265-0 1.1.3-0+deb13u1 或更新版本，JPEG XR 使用 libjxr0t64，相机 RAW 使用 libraw23t64 0.21.4-2+deb13u1 或更新版本。
@@ -78,7 +82,11 @@ sudo apt install ./astraview_1.13.3_amd64.deb
 
 ## 许可
 
-[自有代码许可](LICENSE) 允许非商业使用和修改。商业用途、部分或完整的 Rust 改写需另获书面许可。[第三方组件](THIRD_PARTY.md) 各自沿用原许可。
+自有部分适用[自定义许可](LICENSE)，以 **AGPL-3.0-or-later** 为基础。**禁止商用，禁止用 Rust 改写或移植全部或部分内容。** 分发修改版须保留相同条款，分发二进制须按许可提供对应源码。通过网络提供修改版时，须向远程用户提供免费的对应源码下载。
+
+Claude 相关限制参照 [MITNC-1.0 第 2 节](https://github.com/the-shop/mitnc/blob/main/versions/MITNC-1.0/LICENSE#L23-L79)。Anthropic、其关联方及为其利益运行的 Claude 等系统不获授权。独立用户在遵守其余条款、用途与 Anthropic 无关时可自选工具。Anthropic 不因此获得留存、训练或评测权。
+
+组件清单见 [第三方声明](THIRD_PARTY.md)。第三方内容沿用各自许可。此前版本已经授予的权利不变。
 
 ## 版本通知
 

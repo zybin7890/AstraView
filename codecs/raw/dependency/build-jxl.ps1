@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: LicenseRef-MIT-NC-No-Rust
+# SPDX-License-Identifier: LicenseRef-AGPL-3.0-or-later-NC-NoRust-MITNC-1.0
 # Offline build of the native JPEG XL decoder used for DNG tiles only.
 param([string]$Sources, [string]$Workspace, [ValidateRange(1,2)][int]$Jobs)
 $ErrorActionPreference = 'Stop'

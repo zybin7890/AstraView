@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-MIT-NC-No-Rust
+// SPDX-License-Identifier: LicenseRef-AGPL-3.0-or-later-NC-NoRust-MITNC-1.0
 #include "hdrdialog.h"
 
 #include "design.h"
@@ -340,12 +340,12 @@ public:
         auto left = new QVBoxLayout;
         left->setSpacing ( 11 );
         auto bar = new QHBoxLayout;
-        output   = label ( "SDR 预览  ·  sRGB", "font-weight:600;color:#a9d7ff;" );
+        output   = label ( "SDR 预览  ·  sRGB", "font-weight:600;color:palette(link);" );
         output->setObjectName ( "hdrOutput" );
         bar->addWidget ( output );
         bar->addStretch ();
         bar->addWidget (
-            label ( QString ( "%1 × %2" ).arg ( source.width () ).arg ( source.height () ), "color:#b5bdc8;" )
+            label ( QString ( "%1 × %2" ).arg ( source.width () ).arg ( source.height () ), "color:palette(shadow);" )
         );
         left->addLayout ( bar );
         preview = new Preview ( current );
@@ -361,7 +361,7 @@ public:
         fields->addWidget ( label ( gain.valid () ? gain.title () : "HDR 图像", "font-size:18px;font-weight:600;" ) );
         if ( gain.valid () )
         {
-            auto details = label ( gain.description (), "color:#b9c6d2;font-size:13px;" );
+            auto details = label ( gain.description (), "color:palette(shadow);font-size:13px;" );
             details->setObjectName ( "hdrGainInfo" );
             details->setWordWrap ( true );
             fields->addWidget ( details );
@@ -379,13 +379,13 @@ public:
             fields->addLayout ( row );
         }
         else
-            fields->addWidget ( label ( description ( source ), "color:#b9c6d2;" ) );
+            fields->addWidget ( label ( description ( source ), "color:palette(shadow);" ) );
         auto cll = source.text ( "AvifMaxCLL" ), fall = source.text ( "AvifMaxFALL" );
         if ( !cll.isEmpty () )
         {
             auto peaks = label (
                 "MaxCLL  " + cll + " nits" + ( fall.isEmpty () ? QString () : "    MaxFALL  " + fall + " nits" ),
-                "color:#b9c6d2;font-size:12px;"
+                "color:palette(shadow);font-size:12px;"
             );
             peaks->setToolTip ( "MaxCLL 是像素峰值亮度，MaxFALL 是最大帧平均亮度。两者均来自图片元数据。" );
             fields->addWidget ( peaks );
@@ -400,7 +400,7 @@ public:
         native->setObjectName ( "hdrNative" );
         nativeRow->addWidget ( native );
         fields->addLayout ( nativeRow );
-        screenInfo = label ( "", "color:#b5bdc8;font-size:13px;" );
+        screenInfo = label ( "", "color:palette(shadow);font-size:13px;" );
         screenInfo->setObjectName ( "hdrDisplayInfo" );
         screenInfo->setWordWrap ( true );
         fields->addWidget ( screenInfo );
@@ -412,7 +412,7 @@ public:
             auto row = new QHBoxLayout;
             row->addWidget ( label ( name ) );
             row->addStretch ();
-            value = label ( "", "font-weight:600;color:#a9d7ff;" );
+            value = label ( "", "font-weight:600;color:palette(link);" );
             row->addWidget ( value );
             fields->addLayout ( row );
             auto item = new QSlider ( Qt::Horizontal );
@@ -426,7 +426,7 @@ public:
         };
         exposure = slider ( "曝光", "hdrExposure", -30, 30, initial.exposureTenths, exposureValue );
         white    = slider ( "SDR 参考白", "hdrWhite", 80, 400, initial.referenceWhite, whiteValue );
-        message  = label ( "", "font-size:13px;color:#b5bdc8;" );
+        message  = label ( "", "font-size:13px;color:palette(shadow);" );
         message->setWordWrap ( true );
         message->setMinimumHeight ( 53 );
         fields->addWidget ( message );
