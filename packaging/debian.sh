@@ -10,7 +10,7 @@ output=${1:-"$src/dist"}
 name=astraview
 arch=$(dpkg --print-architecture)
 [[ $arch == amd64 ]] || { echo "AstraView targets amd64." >&2; exit 1; }
-for tool in cmake ninja ctest pkg-config dpkg-shlibdeps dpkg-deb desktop-file-validate strip; do
+for tool in cmake ninja ctest pkg-config dpkg-shlibdeps dpkg-deb desktop-file-validate strip readelf; do
     command -v "$tool" >/dev/null || { echo "Required command missing: $tool" >&2; exit 1; }
 done
 pkg-config --atleast-version=1.2 libjxr || {
@@ -45,7 +45,9 @@ export SOURCE_DATE_EPOCH=${SOURCE_DATE_EPOCH:-$(stat -c %Y "$src/CMakeLists.txt"
 build=${BUILD_DIR:-"$staging/build"}
 mkdir -p -- "$build"
 build=$(realpath -- "$build")
-cmake -S "$src" -B "$build" -G Ninja -DASTRA_APPS=view -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON
+# This package copies the build executable, so omit build-tree library paths at link time.
+cmake -S "$src" -B "$build" -G Ninja -DASTRA_APPS=view -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON \
+    -DCMAKE_SKIP_RPATH=ON
 nice -n 10 cmake --build "$build" --target AstraView astra_view_test astra_view_prompt_test astra_view_gainmap_test \
     astra_view_heif_test astra_view_bpg_test astra_view_linux_test astra_view_bc6_test astra_view_jxr_test astra_view_raw_test astra_view_raw_extra_test --parallel 1
 if [[ -z ${DISPLAY:-} && -z ${WAYLAND_DISPLAY:-} && -z ${QT_QPA_PLATFORM:-} ]]; then
@@ -62,6 +64,11 @@ doc="$pkg/usr/share/doc/$name"
 exe="$pkg/usr/bin/$name"
 install -Dm755 "$build/view/AstraView" "$exe"
 strip --strip-unneeded "$exe"
+dynamic=$(LC_ALL=C readelf -d "$exe")
+if [[ $dynamic == *'(RPATH)'* || $dynamic == *'(RUNPATH)'* ]]; then
+    echo "Unexpected runtime search path in packaged AstraView." >&2
+    exit 1
+fi
 install -Dm644 "$src/packaging/$name.desktop" "$pkg/usr/share/applications/$name.desktop"
 desktop-file-validate "$pkg/usr/share/applications/$name.desktop"
 install -Dm644 "$src/packaging/astraview-bpg.xml" "$pkg/usr/share/mime/packages/astraview-bpg.xml"
